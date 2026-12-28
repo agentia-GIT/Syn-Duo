@@ -19,15 +19,16 @@
 
 #define APP_TITLE L"SyncDuo - Synchronisation bidirectionnelle"
 #define WM_APP_REFRESH (WM_APP + 1)
+#define WM_APP_RENAME  (WM_APP + 2)
 
 /* ---------- identifiants ---------- */
 enum {
     ID_EDIT_A = 101, ID_EDIT_B, ID_BTN_A, ID_BTN_B, ID_TREE_A, ID_TREE_B,
     ID_LIST_A, ID_LIST_B, ID_ALL_A, ID_ALL_B, ID_TITLE_A, ID_TITLE_B,
     ID_HDR_A, ID_HDR_B, ID_ANALYZE, ID_STATUS, ID_SUMMARY, ID_EXPORT,
-    ID_SYNC, ID_PROGRESS, ID_NONE_A, ID_NONE_B
+    ID_SYNC, ID_PROGRESS, ID_NONE_A, ID_NONE_B, ID_RENAME
 };
-enum { CMD_ACT_BASE = 1000, CMD_CHECK = 1100, CMD_UNCHECK = 1101 };
+enum { CMD_ACT_BASE = 1000, CMD_CHECK = 1100, CMD_UNCHECK = 1101, CMD_RENAME = 1102 };
 
 enum { ACT_AB = 0, ACT_BA = 1, ACT_IGN = 2 };
 enum { ST_ABSENT_B, ST_ABSENT_A, ST_NEWER, ST_OLDER, ST_SAME };
@@ -62,7 +63,7 @@ typedef struct {
     int dpi;
     HFONT fNormal, fBold, fTitle;
     HWND edit[2], btn[2], tree[2], list[2], all[2], none[2], title[2], hdr[2];
-    HWND btnAnalyze, lblStatus, lblSummary, btnExport, btnSync, progress;
+    HWND btnAnalyze, btnRename, lblStatus, lblSummary, btnExport, btnSync, progress;
     RECT panel[2], stripe[2], hdrRect[2];
     HBRUSH brBg[2], brFace;
     HIMAGELIST sysImg;
@@ -486,6 +487,7 @@ static void SetBusy(int mode) {
         EnableWindow(g.all[s], en); EnableWindow(g.none[s], en);
     }
     EnableWindow(g.btnAnalyze, en);
+    EnableWindow(g.btnRename, en);
     EnableWindow(g.btnExport, en);
     EnableWindow(g.btnSync, mode != BUSY_ANALYZE);
     SetWindowTextW(g.btnSync, mode == BUSY_SYNC ? L"Annuler" : L"Synchroniser la sélection");
@@ -756,9 +758,12 @@ static void ShowRowMenu(int side) {
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, CMD_CHECK, L"Cocher la sélection");
     AppendMenuW(m, MF_STRING, CMD_UNCHECK, L"Décocher la sélection");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, CMD_RENAME, L"Renommer la sélection...\tF2");
     int cmd = (int)TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, g.hwnd, NULL);
     DestroyMenu(m);
     if (!cmd) return;
+    if (cmd == CMD_RENAME) { PostMessageW(g.hwnd, WM_APP_RENAME, 1, 0); return; }
 
     g.lvBusy = TRUE;
     idx = -1;
@@ -844,6 +849,588 @@ static void ExportReport(void) {
     if (!GetSaveFileNameW(&ofn)) return;
     if (WriteReport(file)) MessageBoxW(g.hwnd, L"Rapport enregistré.", L"SyncDuo", MB_ICONINFORMATION);
     else MessageBoxW(g.hwnd, L"Impossible d'écrire le fichier.", L"SyncDuo", MB_ICONERROR);
+}
+
+/* =====================================================================
+   RENOMMAGE EN LOT
+   Remplace (ou supprime) un motif dans le nom de plusieurs fichiers a la
+   fois, avec apercu en direct. Exemple : retirer "-768" de
+   monfichier01-768.txt, monfichier02-768.txt, ... en une seule operation.
+   ===================================================================== */
+enum { RID_HINT = 2000, RID_LBL_SCOPE, RID_RAD_A, RID_RAD_B, RID_RAD_AB, RID_CHK_SUB, RID_CHK_SEL,
+       RID_LBL_FIND, RID_ED_FIND, RID_LBL_REPL, RID_ED_REPL, RID_CHK_CASE, RID_CHK_EXT,
+       RID_COUNT, RID_LIST, RID_BTN_GO, RID_BTN_CLOSE };
+enum { RS_NONE, RS_OK, RS_EXISTS, RS_DUP, RS_INVALID, RS_EMPTY, RS_DONE, RS_ERROR };
+static const wchar_t *RS_TXT[] = {
+    L"", L"Prêt", L"Conflit : ce nom existe déjà", L"Conflit : même nom pour plusieurs fichiers",
+    L"Nom invalide", L"Nom vide", L"Renommé", L"Erreur"
+};
+
+typedef struct { int side; wchar_t *rel; wchar_t *newRel; int status; } RenItem;
+typedef struct {
+    HWND hwnd, owner;
+    HWND edFind, edRepl, lblCount, list, btnGo;
+    RenItem *items; size_t n, cap;
+    wchar_t *root[2];
+    int selCount, missing;
+    BOOL done, changed, building;
+} RenCtx;
+static RenCtx *gr = NULL;
+
+/* BEGIN RENAME-PURE (logique sans dependance Windows, testee a part) */
+
+/* remplace toutes les occurrences de find par repl ; NULL si aucune */
+static wchar_t *ReplaceAll(const wchar_t *s, const wchar_t *find, const wchar_t *repl, BOOL cs, int *cnt) {
+    size_t lf = wcslen(find), lr = wcslen(repl), ls = wcslen(s);
+    const wchar_t *p, *q;
+    *cnt = 0;
+    if (lf == 0) return NULL;
+    p = s;
+    while ((q = cs ? wcsstr(p, find) : StrStrIW(p, find)) != NULL) { (*cnt)++; p = q + lf; }
+    if (*cnt == 0) return NULL;
+    wchar_t *out = xmalloc((ls + (size_t)(*cnt) * lr + 1) * sizeof(wchar_t));
+    wchar_t *o = out;
+    p = s;
+    while ((q = cs ? wcsstr(p, find) : StrStrIW(p, find)) != NULL) {
+        memcpy(o, p, (size_t)(q - p) * sizeof(wchar_t)); o += q - p;
+        memcpy(o, repl, lr * sizeof(wchar_t)); o += lr;
+        p = q + lf;
+    }
+    wcscpy(o, p);
+    return out;
+}
+
+/* nom de fichier valide sous Windows (hors noms reserves) */
+static BOOL ValidFileName(const wchar_t *n) {
+    size_t l = wcslen(n);
+    if (l == 0 || l > 255) return FALSE;
+    if (n[l - 1] == L'.' || n[l - 1] == L' ') return FALSE;
+    for (; *n; n++) if (*n < 32 || wcschr(L"\\/:*?\"<>|", *n)) return FALSE;
+    return TRUE;
+}
+
+/* calcule le nouveau chemin relatif ; NULL si le nom ne change pas.
+   *empty = TRUE si le nouveau nom serait vide. */
+static wchar_t *BuildNewRel(const wchar_t *rel, const wchar_t *find, const wchar_t *repl, BOOL cs, BOOL keepExt, BOOL *empty) {
+    *empty = FALSE;
+    const wchar_t *name = wcsrchr(rel, L'\\');
+    name = name ? name + 1 : rel;
+    const wchar_t *ext = keepExt ? ExtOf(rel) : NULL;
+    size_t dirLen = (size_t)(name - rel);
+    size_t tgtLen = ext ? (size_t)(ext - name) : wcslen(name);
+    wchar_t *tgt = xmalloc((tgtLen + 1) * sizeof(wchar_t));
+    memcpy(tgt, name, tgtLen * sizeof(wchar_t)); tgt[tgtLen] = 0;
+    int cnt = 0;
+    wchar_t *r = ReplaceAll(tgt, find, repl, cs, &cnt);
+    free(tgt);
+    if (!r) return NULL;
+    wchar_t *a = r;
+    while (*a == L' ') a++;
+    size_t l = wcslen(a);
+    while (l > 0 && a[l - 1] == L' ') l--;
+    if (l == 0) *empty = TRUE;
+    size_t tailLen = ext ? wcslen(ext) : 0;
+    wchar_t *out = xmalloc((dirLen + l + tailLen + 1) * sizeof(wchar_t));
+    memcpy(out, rel, dirLen * sizeof(wchar_t));
+    memcpy(out + dirLen, a, l * sizeof(wchar_t));
+    if (ext) memcpy(out + dirLen + l, ext, tailLen * sizeof(wchar_t));
+    out[dirLen + l + tailLen] = 0;
+    free(r);
+    if (wcscmp(out, rel) == 0) { free(out); return NULL; }
+    return out;
+}
+/* END RENAME-PURE */
+
+static int __cdecl CmpRenPtr(const void *a, const void *b) {
+    const RenItem *x = *(RenItem *const *)a, *y = *(RenItem *const *)b;
+    if (x->side != y->side) return x->side - y->side;
+    return _wcsicmp(x->newRel, y->newRel);
+}
+
+/* dossier source tel que saisi (valide et existant) ; NULL sinon */
+static wchar_t *GetSourcePath(int side) {
+    wchar_t buf[4096];
+    GetWindowTextW(g.edit[side], buf, 4096);
+    wchar_t *t = buf;
+    while (*t == L' ' || *t == L'"') t++;
+    size_t len = wcslen(t);
+    while (len > 0 && (t[len - 1] == L' ' || t[len - 1] == L'"')) t[--len] = 0;
+    if (!len) return NULL;
+    if (len + 3 < 4096) FixDrive(t);
+    if (!IsDirectory(t)) return NULL;
+    return NormalizePath(t);
+}
+
+static void RenPush(int side, const wchar_t *rel) {
+    if (gr->n == gr->cap) { gr->cap = gr->cap ? gr->cap * 2 : 512; gr->items = xrealloc(gr->items, gr->cap * sizeof(RenItem)); }
+    RenItem *it = &gr->items[gr->n++];
+    it->side = side; it->rel = wdup(rel); it->newRel = NULL; it->status = RS_NONE;
+}
+
+static void RenClear(void) {
+    for (size_t i = 0; i < gr->n; i++) { free(gr->items[i].rel); free(gr->items[i].newRel); }
+    gr->n = 0;
+}
+
+static void RenScanDir(int side, const wchar_t *dir, const wchar_t *rel, BOOL recurse) {
+    wchar_t *ld = LongPath(dir);
+    size_t ll = wcslen(ld);
+    wchar_t *pat = xmalloc((ll + 4) * sizeof(wchar_t));
+    wcscpy(pat, ld);
+    if (ll > 0 && pat[ll - 1] != L'\\') wcscat(pat, L"\\");
+    wcscat(pat, L"*");
+    free(ld);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+    free(pat);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        const wchar_t *nm = fd.cFileName;
+        if (nm[0] == L'.' && (nm[1] == 0 || (nm[1] == L'.' && nm[2] == 0))) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (!recurse || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            if (rel[0] == 0 && (_wcsicmp(nm, L"$RECYCLE.BIN") == 0 || _wcsicmp(nm, L"System Volume Information") == 0)) continue;
+            wchar_t *childRel = rel[0] ? JoinPath(rel, nm) : wdup(nm);
+            wchar_t *childDir = JoinPath(dir, nm);
+            RenScanDir(side, childDir, childRel, recurse);
+            free(childDir); free(childRel);
+        } else {
+            wchar_t *childRel = rel[0] ? JoinPath(rel, nm) : wdup(nm);
+            RenPush(side, childRel);
+            free(childRel);
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+static BOOL RenChecked(int id) { return IsDlgButtonChecked(gr->hwnd, id) == BST_CHECKED; }
+
+/* (re)constitue la liste des fichiers candidats selon la portee choisie */
+static void RenScanAll(void) {
+    if (gr->list) ListView_DeleteAllItems(gr->list);   /* l'apercu pointe vers items[] : on le vide avant de le reconstruire */
+    RenClear();
+    free(gr->root[0]); free(gr->root[1]);
+    gr->root[0] = gr->root[1] = NULL;
+    gr->missing = 0;
+    HCURSOR old = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    if (RenChecked(RID_CHK_SEL) && g.analyzed) {
+        for (int s = 0; s < 2; s++) {
+            if (g.root[s]) gr->root[s] = wdup(g.root[s]);
+            int idx = -1;
+            while ((idx = (int)SendMessageW(g.list[s], LVM_GETNEXTITEM, (WPARAM)idx, LVNI_SELECTED)) >= 0) {
+                Row *r = RowAt(s, idx);
+                if (r && gr->root[s]) RenPush(s, r->e->rel);
+            }
+        }
+    } else {
+        BOOL onlyA = RenChecked(RID_RAD_A), onlyB = RenChecked(RID_RAD_B);
+        BOOL sub = RenChecked(RID_CHK_SUB);
+        for (int s = 0; s < 2; s++) {
+            if ((s == 0 && onlyB) || (s == 1 && onlyA)) continue;
+            gr->root[s] = GetSourcePath(s);
+            if (!gr->root[s]) { gr->missing |= 1 << s; continue; }
+            RenScanDir(s, gr->root[s], L"", sub);
+        }
+    }
+    SetCursor(old);
+}
+
+static void RenPart(const wchar_t *rel, BOOL dirPart, wchar_t *out, int n) {
+    const wchar_t *name = wcsrchr(rel, L'\\');
+    if (dirPart) {
+        size_t len = name ? (size_t)(name - rel) : 0;
+        if ((int)len >= n) len = (size_t)n - 1;
+        wcsncpy(out, rel, len); out[len] = 0;
+    } else {
+        wcsncpy(out, name ? name + 1 : rel, (size_t)n - 1); out[n - 1] = 0;
+    }
+}
+
+/* recalcule les nouveaux noms, detecte les conflits, remplit l'apercu */
+static void RenRecompute(void) {
+    if (!gr || !gr->list) return;
+    wchar_t find[512], repl[512];
+    GetWindowTextW(gr->edFind, find, 512);
+    GetWindowTextW(gr->edRepl, repl, 512);
+    BOOL cs = RenChecked(RID_CHK_CASE), keepExt = RenChecked(RID_CHK_EXT);
+
+    size_t nm = 0;
+    RenItem **m = xmalloc((gr->n + 1) * sizeof(RenItem *));
+    for (size_t i = 0; i < gr->n; i++) {
+        RenItem *it = &gr->items[i];
+        free(it->newRel); it->newRel = NULL; it->status = RS_NONE;
+        BOOL empty = FALSE;
+        wchar_t *nr = BuildNewRel(it->rel, find, repl, cs, keepExt, &empty);
+        if (!nr) continue;
+        it->newRel = nr;
+        const wchar_t *nn = wcsrchr(nr, L'\\');
+        nn = nn ? nn + 1 : nr;
+        it->status = empty ? RS_EMPTY : (ValidFileName(nn) ? RS_OK : RS_INVALID);
+        m[nm++] = it;
+    }
+    /* deux fichiers du meme dossier ne peuvent pas recevoir le meme nom */
+    if (nm > 1) {
+        qsort(m, nm, sizeof(RenItem *), CmpRenPtr);
+        for (size_t i = 1; i < nm; i++) {
+            if (m[i]->side == m[i - 1]->side && _wcsicmp(m[i]->newRel, m[i - 1]->newRel) == 0) {
+                if (m[i]->status == RS_OK) m[i]->status = RS_DUP;
+                if (m[i - 1]->status == RS_OK) m[i - 1]->status = RS_DUP;
+            }
+        }
+    }
+    /* le nouveau nom ne doit pas deja exister sur le disque */
+    for (size_t i = 0; i < nm; i++) {
+        RenItem *it = m[i];
+        if (it->status != RS_OK || !gr->root[it->side]) continue;
+        if (_wcsicmp(it->newRel, it->rel) == 0) continue; /* simple changement de casse */
+        wchar_t *p = JoinPath(gr->root[it->side], it->newRel);
+        wchar_t *lp = LongPath(p);
+        if (GetFileAttributesW(lp) != INVALID_FILE_ATTRIBUTES) it->status = RS_EXISTS;
+        free(lp); free(p);
+    }
+    free(m);
+
+    SendMessageW(gr->list, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(gr->list);
+    int ready = 0, bad = 0, row = 0;
+    for (size_t i = 0; i < gr->n; i++) {
+        RenItem *it = &gr->items[i];
+        if (!it->newRel) continue;
+        if (it->status == RS_OK) ready++; else bad++;
+        LVITEMW lv; ZeroMemory(&lv, sizeof lv);
+        lv.mask = LVIF_TEXT | LVIF_PARAM;
+        lv.iItem = row++;
+        lv.pszText = LPSTR_TEXTCALLBACK;
+        lv.lParam = (LPARAM)it;
+        SendMessageW(gr->list, LVM_INSERTITEMW, 0, (LPARAM)&lv);
+    }
+    SendMessageW(gr->list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(gr->list, NULL, TRUE);
+
+    wchar_t t[400];
+    if (gr->missing && gr->n == 0 && !RenChecked(RID_CHK_SEL))
+        _snwprintf(t, 400, L"Dossier source introuvable : choisissez d'abord la Source A et/ou B dans la fenêtre principale.");
+    else if (!find[0])
+        _snwprintf(t, 400, L"%d fichier(s) examiné(s). Saisissez le texte à rechercher.", (int)gr->n);
+    else if (bad)
+        _snwprintf(t, 400, L"%d fichier(s) examiné(s) - %d à renommer - %d ignoré(s) (conflit ou nom invalide, voir la colonne État)", (int)gr->n, ready, bad);
+    else
+        _snwprintf(t, 400, L"%d fichier(s) examiné(s) - %d à renommer", (int)gr->n, ready);
+    t[399] = 0;
+    if (gr->missing && !RenChecked(RID_CHK_SEL) && gr->n > 0) {
+        wcsncat(t, L" - une source est introuvable et a été ignorée", 399 - wcslen(t));
+    }
+    SetWindowTextW(gr->lblCount, t);
+    EnableWindow(gr->btnGo, ready > 0);
+}
+
+static void RenUpdateScopeUi(void) {
+    BOOL sel = RenChecked(RID_CHK_SEL);
+    EnableWindow(GetDlgItem(gr->hwnd, RID_RAD_A), !sel);
+    EnableWindow(GetDlgItem(gr->hwnd, RID_RAD_B), !sel);
+    EnableWindow(GetDlgItem(gr->hwnd, RID_RAD_AB), !sel);
+    EnableWindow(GetDlgItem(gr->hwnd, RID_CHK_SUB), !sel);
+}
+
+/* execute les renommages "Pret" */
+static void RenApply(void) {
+    int ready = 0;
+    const RenItem *first = NULL;
+    for (size_t i = 0; i < gr->n; i++)
+        if (gr->items[i].status == RS_OK) { if (!first) first = &gr->items[i]; ready++; }
+    if (!ready || !first) return;
+
+    wchar_t a[300], b[300], msg[1200];
+    RenPart(first->rel, FALSE, a, 300);
+    RenPart(first->newRel, FALSE, b, 300);
+    _snwprintf(msg, 1200, L"Renommer %d fichier(s) ?\n\nExemple :\n%s\n→ %s\n\nLes fichiers seront modifiés directement sur le disque.", ready, a, b);
+    msg[1199] = 0;
+    if (MessageBoxW(gr->hwnd, msg, L"Confirmer le renommage", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+
+    HCURSOR old = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    int ok = 0, nerr = 0, shown = 0;
+    wchar_t *errs[6];
+    for (size_t i = 0; i < gr->n; i++) {
+        RenItem *it = &gr->items[i];
+        if (it->status != RS_OK || !gr->root[it->side]) continue;
+        wchar_t *po = JoinPath(gr->root[it->side], it->rel);
+        wchar_t *pn = JoinPath(gr->root[it->side], it->newRel);
+        wchar_t *lo = LongPath(po), *ln = LongPath(pn);
+        /* pas de MOVEFILE_REPLACE_EXISTING : on n'ecrase jamais un fichier */
+        if (MoveFileExW(lo, ln, 0)) { it->status = RS_DONE; ok++; }
+        else {
+            DWORD err = GetLastError();
+            it->status = RS_ERROR; nerr++;
+            if (shown < 6) {
+                wchar_t sys[200] = L"";
+                FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, err, 0, sys, 200, NULL);
+                size_t sl = wcslen(sys);
+                while (sl > 0 && (sys[sl - 1] == L'\r' || sys[sl - 1] == L'\n' || sys[sl - 1] == L' ')) sys[--sl] = 0;
+                wchar_t *e = xmalloc(700 * sizeof(wchar_t));
+                _snwprintf(e, 700, L"%.250s : %s (code %lu)", it->rel, sys, err); e[699] = 0;
+                errs[shown++] = e;
+            }
+        }
+        free(po); free(pn); free(lo); free(ln);
+    }
+    SetCursor(old);
+    if (ok > 0) gr->changed = TRUE;
+
+    wchar_t *res = xmalloc(6000 * sizeof(wchar_t));
+    _snwprintf(res, 6000, L"%d fichier(s) renommé(s).", ok);
+    res[5999] = 0;
+    if (nerr > 0) {
+        wchar_t head[60]; _snwprintf(head, 60, L"\n\n%d erreur(s) :", nerr); head[59] = 0;
+        wcscat(res, head);
+        for (int i = 0; i < shown; i++) { wcscat(res, L"\n"); wcscat(res, errs[i]); free(errs[i]); }
+    }
+    MessageBoxW(gr->hwnd, res, nerr ? L"Renommage terminé avec erreurs" : L"Renommage terminé", nerr ? MB_ICONWARNING : MB_ICONINFORMATION);
+    free(res);
+
+    /* mode "lignes selectionnees" : les listes de la fenetre principale sont perimees,
+       on ferme pour que SyncDuo relance l'analyse */
+    if (ok > 0 && RenChecked(RID_CHK_SEL)) { PostMessageW(gr->hwnd, WM_CLOSE, 0, 0); return; }
+
+    /* mode dossier : on relit le disque pour refleter l'etat reel */
+    RenScanAll();
+    RenRecompute();
+}
+
+static RenItem *RenItemAt(int idx) {
+    LVITEMW it; ZeroMemory(&it, sizeof it);
+    it.mask = LVIF_PARAM; it.iItem = idx;
+    if (!SendMessageW(gr->list, LVM_GETITEMW, 0, (LPARAM)&it)) return NULL;
+    return (RenItem *)it.lParam;
+}
+
+static LRESULT CALLBACK RenWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (!gr) return DefWindowProcW(h, msg, wp, lp);
+    switch (msg) {
+    case WM_COMMAND: {
+        int id = LOWORD(wp), code = HIWORD(wp);
+        if ((id == RID_ED_FIND || id == RID_ED_REPL) && code == EN_CHANGE) {
+            if (!gr->building) RenRecompute();
+        } else if ((id == RID_CHK_CASE || id == RID_CHK_EXT) && code == BN_CLICKED) {
+            RenRecompute();
+        } else if ((id == RID_RAD_A || id == RID_RAD_B || id == RID_RAD_AB || id == RID_CHK_SUB || id == RID_CHK_SEL) && code == BN_CLICKED) {
+            RenUpdateScopeUi(); RenScanAll(); RenRecompute();
+        } else if (id == RID_BTN_GO && code == BN_CLICKED) {
+            RenApply();
+        } else if (id == RID_BTN_CLOSE || id == IDCANCEL) {
+            SendMessageW(h, WM_CLOSE, 0, 0);
+        }
+        /* IDOK (touche Entree) ignore volontairement : jamais de renommage involontaire */
+        return 0;
+    }
+    case WM_NOTIFY: {
+        NMHDR *nm = (NMHDR *)lp;
+        if (nm->idFrom != RID_LIST) break;
+        if (nm->code == LVN_GETDISPINFOW) {
+            NMLVDISPINFOW *di = (NMLVDISPINFOW *)nm;
+            if (di->item.mask & LVIF_TEXT) {
+                RenItem *it = (RenItem *)di->item.lParam;
+                if (!it) it = RenItemAt(di->item.iItem);
+                wchar_t *o = di->item.pszText; int n = di->item.cchTextMax;
+                o[0] = 0;
+                if (it) switch (di->item.iSubItem) {
+                case 0: wcsncpy(o, it->side ? L"B" : L"A", (size_t)n - 1); o[n - 1] = 0; break;
+                case 1: RenPart(it->rel, TRUE, o, n); break;
+                case 2: RenPart(it->rel, FALSE, o, n); break;
+                case 3: RenPart(it->newRel, FALSE, o, n); break;
+                case 4: wcsncpy(o, RS_TXT[it->status], (size_t)n - 1); o[n - 1] = 0; break;
+                }
+            }
+            return 0;
+        }
+        if (nm->code == NM_CUSTOMDRAW) {
+            NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)nm;
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+                RenItem *it = (RenItem *)cd->nmcd.lItemlParam;
+                if (it && it->status >= RS_EXISTS && it->status <= RS_EMPTY) { cd->clrText = RGB(0xB2, 0x22, 0x22); return CDRF_NEWFONT; }
+                if (it && it->status == RS_ERROR) { cd->clrText = RGB(0xB2, 0x22, 0x22); return CDRF_NEWFONT; }
+                if (it && it->status == RS_DONE) { cd->clrText = RGB(0x1B, 0x6B, 0x2F); return CDRF_NEWFONT; }
+            }
+            return CDRF_DODEFAULT;
+        }
+        break;
+    }
+    case WM_CLOSE:
+        EnableWindow(gr->owner, TRUE);
+        DestroyWindow(h);
+        return 0;
+    case WM_DESTROY:
+        gr->done = TRUE;
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static HWND RMk(HWND parent, const wchar_t *cls, const wchar_t *txt, DWORD style, DWORD ex, int id) {
+    HWND c = CreateWindowExW(ex, cls, txt, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, g.hInst, NULL);
+    if (c) SendMessageW(c, WM_SETFONT, (WPARAM)g.fNormal, TRUE);
+    return c;
+}
+
+/* renvoie TRUE si au moins un fichier a ete renomme */
+static BOOL RenameDialog(HWND owner, BOOL selDefault) {
+    static BOOL reg = FALSE;
+    if (!reg) {
+        WNDCLASSEXW wc; ZeroMemory(&wc, sizeof wc);
+        wc.cbSize = sizeof wc;
+        wc.lpfnWndProc = RenWndProc;
+        wc.hInstance = g.hInst;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hIcon = LoadIconW(g.hInst, MAKEINTRESOURCEW(1));
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = L"SyncDuoRenameWnd";
+        RegisterClassExW(&wc);
+        reg = TRUE;
+    }
+    RenCtx ctx; ZeroMemory(&ctx, sizeof ctx);
+    gr = &ctx;
+    ctx.owner = owner;
+    ctx.building = TRUE;
+    if (g.analyzed)
+        for (int s = 0; s < 2; s++) ctx.selCount += (int)SendMessageW(g.list[s], LVM_GETSELECTEDCOUNT, 0, 0);
+
+    int W = S(900), H = S(660);
+    RECT orc; GetWindowRect(owner, &orc);
+    int x = orc.left + ((orc.right - orc.left) - W) / 2, y = orc.top + ((orc.bottom - orc.top) - H) / 2;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    HWND d = CreateWindowExW(WS_EX_DLGMODALFRAME, L"SyncDuoRenameWnd", L"Renommer des fichiers en lot",
+                             WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, x, y, W, H, owner, NULL, g.hInst, NULL);
+    if (!d) { gr = NULL; return FALSE; }
+    ctx.hwnd = d;
+
+    RECT cr; GetClientRect(d, &cr);
+    int cw = cr.right, ch = cr.bottom, mg = S(12);
+
+    HWND hint = RMk(d, L"STATIC",
+        L"Remplace le texte « Rechercher » par « Remplacer par » dans le nom des fichiers. Laissez « Remplacer par » vide pour "
+        L"supprimer le texte : par exemple, rechercher -768 retire -768 de monfichier01-768.txt, monfichier02-768.txt, etc. "
+        L"L'aperçu ci-dessous se met à jour en direct ; rien n'est modifié avant de cliquer sur « Renommer ».",
+        SS_LEFT, 0, RID_HINT);
+    MoveWindow(hint, mg, S(10), cw - 2 * mg, S(52), TRUE);
+
+    int y1 = S(70);
+    HWND lblScope = RMk(d, L"STATIC", L"Portée :", SS_LEFT | SS_CENTERIMAGE, 0, RID_LBL_SCOPE);
+    MoveWindow(lblScope, mg, y1, S(60), S(22), TRUE);
+    HWND radA  = RMk(d, L"BUTTON", L"Source A", WS_GROUP | WS_TABSTOP | BS_AUTORADIOBUTTON, 0, RID_RAD_A);
+    HWND radB  = RMk(d, L"BUTTON", L"Source B", BS_AUTORADIOBUTTON, 0, RID_RAD_B);
+    HWND radAB = RMk(d, L"BUTTON", L"Sources A et B", BS_AUTORADIOBUTTON, 0, RID_RAD_AB);
+    HWND chkSub = RMk(d, L"BUTTON", L"Inclure les sous-dossiers", WS_GROUP | WS_TABSTOP | BS_AUTOCHECKBOX, 0, RID_CHK_SUB);
+    MoveWindow(radA,  mg + S(66),  y1, S(90),  S(22), TRUE);
+    MoveWindow(radB,  mg + S(160), y1, S(90),  S(22), TRUE);
+    MoveWindow(radAB, mg + S(254), y1, S(130), S(22), TRUE);
+    MoveWindow(chkSub, mg + S(400), y1, S(230), S(22), TRUE);
+
+    wchar_t selTxt[160];
+    _snwprintf(selTxt, 160, L"Uniquement les lignes sélectionnées dans les listes (%d)", ctx.selCount); selTxt[159] = 0;
+    HWND chkSel = RMk(d, L"BUTTON", selTxt, WS_TABSTOP | BS_AUTOCHECKBOX, 0, RID_CHK_SEL);
+    MoveWindow(chkSel, mg + S(66), y1 + S(28), cw - 2 * mg - S(66), S(22), TRUE);
+    if (ctx.selCount == 0) EnableWindow(chkSel, FALSE);
+
+    int y2 = y1 + S(64);
+    HWND lblFind = RMk(d, L"STATIC", L"Rechercher :", SS_LEFT | SS_CENTERIMAGE, 0, RID_LBL_FIND);
+    MoveWindow(lblFind, mg, y2, S(110), S(26), TRUE);
+    ctx.edFind = RMk(d, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, RID_ED_FIND);
+    MoveWindow(ctx.edFind, mg + S(116), y2, cw - 2 * mg - S(116), S(26), TRUE);
+    HWND lblRepl = RMk(d, L"STATIC", L"Remplacer par :", SS_LEFT | SS_CENTERIMAGE, 0, RID_LBL_REPL);
+    MoveWindow(lblRepl, mg, y2 + S(34), S(110), S(26), TRUE);
+    ctx.edRepl = RMk(d, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, RID_ED_REPL);
+    MoveWindow(ctx.edRepl, mg + S(116), y2 + S(34), cw - 2 * mg - S(116), S(26), TRUE);
+
+    HWND chkCase = RMk(d, L"BUTTON", L"Respecter la casse (majuscules / minuscules)", WS_TABSTOP | BS_AUTOCHECKBOX, 0, RID_CHK_CASE);
+    HWND chkExt  = RMk(d, L"BUTTON", L"Ne pas toucher à l'extension (.txt, .mp4, ...)", WS_TABSTOP | BS_AUTOCHECKBOX, 0, RID_CHK_EXT);
+    MoveWindow(chkCase, mg + S(116), y2 + S(68), S(300), S(22), TRUE);
+    MoveWindow(chkExt,  mg + S(424), y2 + S(68), S(340), S(22), TRUE);
+
+    ctx.lblCount = RMk(d, L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, RID_COUNT);
+    MoveWindow(ctx.lblCount, mg, y2 + S(98), cw - 2 * mg, S(22), TRUE);
+
+    int yl = y2 + S(126);
+    ctx.list = RMk(d, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL, WS_EX_CLIENTEDGE, RID_LIST);
+    MoveWindow(ctx.list, mg, yl, cw - 2 * mg, ch - yl - S(56), TRUE);
+    SendMessageW(ctx.list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
+    SetWindowTheme(ctx.list, L"Explorer", NULL);
+    {
+        static const wchar_t *cn[5] = { L"Source", L"Dossier", L"Nom actuel", L"Nouveau nom", L"État" };
+        int cwid[5] = { S(56), S(170), S(230), S(230), S(150) };
+        for (int i = 0; i < 5; i++) {
+            LVCOLUMNW c; ZeroMemory(&c, sizeof c);
+            c.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM | LVCF_FMT;
+            c.pszText = (LPWSTR)cn[i]; c.cx = cwid[i]; c.iSubItem = i; c.fmt = LVCFMT_LEFT;
+            SendMessageW(ctx.list, LVM_INSERTCOLUMNW, (WPARAM)i, (LPARAM)&c);
+        }
+    }
+
+    ctx.btnGo = RMk(d, L"BUTTON", L"Renommer", WS_TABSTOP | BS_PUSHBUTTON, 0, RID_BTN_GO);
+    HWND btnClose = RMk(d, L"BUTTON", L"Fermer", WS_TABSTOP | BS_PUSHBUTTON, 0, RID_BTN_CLOSE);
+    MoveWindow(ctx.btnGo, cw - mg - S(110) - S(10) - S(150), ch - S(44), S(150), S(32), TRUE);
+    MoveWindow(btnClose, cw - mg - S(110), ch - S(44), S(110), S(32), TRUE);
+    EnableWindow(ctx.btnGo, FALSE);
+
+    /* valeurs par defaut */
+    {
+        wchar_t *pa = GetSourcePath(0), *pb = GetSourcePath(1);
+        int rad = RID_RAD_AB;
+        if (pa && !pb) rad = RID_RAD_A; else if (!pa && pb) rad = RID_RAD_B;
+        free(pa); free(pb);
+        CheckRadioButton(d, RID_RAD_A, RID_RAD_AB, rad);
+    }
+    CheckDlgButton(d, RID_CHK_SUB, BST_CHECKED);
+    CheckDlgButton(d, RID_CHK_EXT, BST_CHECKED);
+    if (selDefault && ctx.selCount > 0) CheckDlgButton(d, RID_CHK_SEL, BST_CHECKED);
+    RenUpdateScopeUi();
+    RenScanAll();
+
+    /* un seul fichier selectionne : on pre-remplit avec son nom pour le modifier directement */
+    HWND focus = ctx.edFind;
+    if (RenChecked(RID_CHK_SEL) && ctx.n == 1) {
+        wchar_t nm[400];
+        RenPart(ctx.items[0].rel, FALSE, nm, 400);
+        const wchar_t *ext = ExtOf(nm);
+        if (ext) nm[ext - nm] = 0;
+        SetWindowTextW(ctx.edFind, nm);
+        SetWindowTextW(ctx.edRepl, nm);
+        SendMessageW(ctx.edRepl, EM_SETSEL, 0, -1);
+        focus = ctx.edRepl;
+    }
+    ctx.building = FALSE;
+    RenRecompute();
+
+    EnableWindow(owner, FALSE);
+    ShowWindow(d, SW_SHOW);
+    UpdateWindow(d);
+    SetFocus(focus);
+
+    MSG m;
+    while (!ctx.done && GetMessageW(&m, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW(d, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    }
+    if (!ctx.done) {            /* WM_QUIT recu : on referme proprement et on relaie */
+        PostQuitMessage((int)m.wParam);
+        EnableWindow(owner, TRUE);
+        DestroyWindow(d);
+    }
+    BOOL changed = ctx.changed;
+    RenClear();
+    free(ctx.items);
+    free(ctx.root[0]); free(ctx.root[1]);
+    gr = NULL;
+    SetForegroundWindow(owner);
+    return changed;
+}
+
+static void DoRename(BOOL selDefault) {
+    if (g.busy != BUSY_NONE) return;
+    BOOL changed = RenameDialog(g.hwnd, selDefault);
+    if (changed) {
+        if (g.analyzed) DoAnalyze();
+        else SetStatus(L"Renommage terminé.");
+    }
 }
 
 /* ---------- synchronisation ---------- */
@@ -997,8 +1584,10 @@ static void Relayout(void) {
         MoveWindow(g.tree[s], x + S(8), ty, colW - S(16), yTop + topH - ty - S(8), TRUE);
     }
     int yBar = yTop + topH + gap;
+    int xRen = m + S(128), wRen = S(160), xLbl = xRen + wRen + S(12);
     MoveWindow(g.btnAnalyze, m, yBar + S(7), S(120), S(30), TRUE);
-    MoveWindow(g.lblStatus, m + S(132), yBar + S(7), W - 2 * m - S(132), S(30), TRUE);
+    MoveWindow(g.btnRename, xRen, yBar + S(7), wRen, S(30), TRUE);
+    MoveWindow(g.lblStatus, xLbl, yBar + S(7), W - m - xLbl, S(30), TRUE);
 
     int yList = yBar + barH;
     int listBottom = H - botH - gap;
@@ -1032,8 +1621,8 @@ static void CreateFonts(void) {
 }
 
 static void ApplyFonts(void) {
-    HWND all[] = { g.btnAnalyze, g.lblStatus, g.lblSummary, g.btnExport, g.btnSync, g.progress };
-    for (int i = 0; i < 6; i++) SendMessageW(all[i], WM_SETFONT, (WPARAM)g.fNormal, TRUE);
+    HWND all[] = { g.btnAnalyze, g.btnRename, g.lblStatus, g.lblSummary, g.btnExport, g.btnSync, g.progress };
+    for (int i = 0; i < 7; i++) SendMessageW(all[i], WM_SETFONT, (WPARAM)g.fNormal, TRUE);
     for (int s = 0; s < 2; s++) {
         SendMessageW(g.edit[s], WM_SETFONT, (WPARAM)g.fNormal, TRUE);
         SendMessageW(g.btn[s], WM_SETFONT, (WPARAM)g.fNormal, TRUE);
@@ -1085,7 +1674,8 @@ static void CreateControls(void) {
         g.sortCol[s] = -1; g.sortAsc[s] = TRUE;
     }
     g.btnAnalyze = Mk(L"BUTTON", L"Analyser", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_ANALYZE);
-    g.lblStatus  = Mk(L"STATIC", L"Choisissez les deux sources (ou glissez-déposez des dossiers / lecteurs dans la fenêtre) puis cliquez sur Analyser.  Clic droit ou double-clic sur une ligne : changer le sens (A \u2192 B, B \u2192 A, Ignorer).", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_STATUS);
+    g.btnRename  = Mk(L"BUTTON", L"Renommer en lot...", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_RENAME);
+    g.lblStatus  = Mk(L"STATIC", L"Choisissez les deux sources (ou glissez-déposez des dossiers / lecteurs dans la fenêtre) puis cliquez sur Analyser.  F2 : renommer.  Clic droit ou double-clic sur une ligne : changer le sens (A \u2192 B, B \u2192 A, Ignorer).", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_STATUS);
     g.lblSummary = Mk(L"STATIC", L"0 opération(s) sélectionnée(s) - 0 o à copier", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_SUMMARY);
     g.btnExport  = Mk(L"BUTTON", L"Exporter le rapport", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_EXPORT);
     g.btnSync    = Mk(L"BUTTON", L"Synchroniser la sélection", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_SYNC);
@@ -1164,6 +1754,11 @@ static LRESULT OnNotify(NMHDR *nm) {
             }
             }
             return CDRF_DODEFAULT;
+        }
+        case LVN_KEYDOWN: {
+            NMLVKEYDOWN *kd = (NMLVKEYDOWN *)nm;
+            if (kd->wVKey == VK_F2 && g.busy == BUSY_NONE) PostMessageW(g.hwnd, WM_APP_RENAME, 1, 0);
+            return 0;
         }
         case NM_RCLICK:
             ShowRowMenu(side);
@@ -1302,6 +1897,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RefreshTreeFromEdit(id - ID_EDIT_A);
         } else if (id == ID_ANALYZE && code == BN_CLICKED) {
             DoAnalyze();
+        } else if (id == ID_RENAME && code == BN_CLICKED) {
+            DoRename(FALSE);
         } else if (id == ID_SYNC && code == BN_CLICKED) {
             DoSync();
         } else if (id == ID_EXPORT && code == BN_CLICKED) {
@@ -1322,6 +1919,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DROPFILES:
         OnDropFiles((HDROP)wp);
+        return 0;
+    case WM_APP_RENAME:
+        DoRename(wp != 0);
         return 0;
     case WM_NOTIFY:
         return OnNotify((NMHDR *)lp);
