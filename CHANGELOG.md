@@ -1,5 +1,9 @@
 # Historique des versions
 
+## 1.2.1 — 2026-12-28
+- Correctif : le mode `--selftest` (développeur) n'écrase plus les réglages mémorisés à la fermeture.
+- Première version publiée après la mise en place de la mise à jour en ligne : permet de tester la mise à jour depuis la 1.2.0.
+
 ## 1.2.0 — 2026-12-28
 **Ajouts**
 - **Mise à jour en ligne** : bouton *Rechercher une mise à jour* et vérification automatique au démarrage (désactivable). Lit `version.json` sur la branche `main` du dépôt GitHub, télécharge `release/SyncDuo.exe`, **refuse le fichier si son SHA-256 diffère**, remplace l'exe (l'ancien devient `.old`, supprimé au lancement suivant) et propose de redémarrer. Rien n'est installé sans confirmation.

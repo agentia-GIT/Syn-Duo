@@ -19,7 +19,7 @@
 #include <wincrypt.h>
 #include <urlmon.h>
 
-#define APP_VERSION L"1.2.0"
+#define APP_VERSION L"1.2.1"
 #define APP_TITLE L"SyncDuo " APP_VERSION L" - Synchronisation bidirectionnelle"
 #define WM_APP_REFRESH (WM_APP + 1)
 #define WM_APP_RENAME  (WM_APP + 2)
@@ -2346,7 +2346,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
-        SaveSettings();
+        if (!(g.argc >= 2 && wcscmp(g.argv[1], L"--selftest") == 0)) SaveSettings();   /* l'auto-test ne touche pas aux reglages */
         FreeAnalysis();
         PostQuitMessage(0);
         return 0;

@@ -1,7 +1,7 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "released": "2026-12-28",
   "exe": "release/SyncDuo.exe",
-  "sha256_exe": "524e185f360fe79f1802d06fea941c11188a7f4b78a45c41fad6c12ceb173866",
-  "notes": "Mise à jour en ligne depuis GitHub ; annulation du dernier renommage ; mémorisation des sources et options ; Ctrl+A dans les listes."
+  "sha256_exe": "61dedecf2285e7fd942c6863d4b3d1b0efdaa8cef8fb97b4d84cd9377efa1126",
+  "notes": "Correctif : le mode auto-test (développeur) n'écrase plus les réglages mémorisés."
 }

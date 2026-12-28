@@ -1,4 +1,4 @@
-# SyncDuo (v1.2.0)
+# SyncDuo (v1.2.1)
 
 Synchronisation **bidirectionnelle manuelle** de deux dossiers ou lecteurs, avec **renommage de fichiers en lot** et **mise à jour en ligne**.
 Programme Windows natif (Win32 / C) : un seul `.exe`, aucune installation, aucune dépendance.
