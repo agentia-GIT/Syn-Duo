@@ -16,17 +16,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <wincrypt.h>
+#include <urlmon.h>
 
-#define APP_TITLE L"SyncDuo - Synchronisation bidirectionnelle"
+#define APP_VERSION L"1.2.0"
+#define APP_TITLE L"SyncDuo " APP_VERSION L" - Synchronisation bidirectionnelle"
 #define WM_APP_REFRESH (WM_APP + 1)
 #define WM_APP_RENAME  (WM_APP + 2)
+#define WM_APP_UPDCHK  (WM_APP + 3)
 
 /* ---------- identifiants ---------- */
 enum {
     ID_EDIT_A = 101, ID_EDIT_B, ID_BTN_A, ID_BTN_B, ID_TREE_A, ID_TREE_B,
     ID_LIST_A, ID_LIST_B, ID_ALL_A, ID_ALL_B, ID_TITLE_A, ID_TITLE_B,
     ID_HDR_A, ID_HDR_B, ID_ANALYZE, ID_STATUS, ID_SUMMARY, ID_EXPORT,
-    ID_SYNC, ID_PROGRESS, ID_NONE_A, ID_NONE_B, ID_RENAME
+    ID_SYNC, ID_PROGRESS, ID_NONE_A, ID_NONE_B, ID_RENAME, ID_UPDATE
 };
 enum { CMD_ACT_BASE = 1000, CMD_CHECK = 1100, CMD_UNCHECK = 1101, CMD_RENAME = 1102 };
 
@@ -63,7 +67,7 @@ typedef struct {
     int dpi;
     HFONT fNormal, fBold, fTitle;
     HWND edit[2], btn[2], tree[2], list[2], all[2], none[2], title[2], hdr[2];
-    HWND btnAnalyze, btnRename, lblStatus, lblSummary, btnExport, btnSync, progress;
+    HWND btnAnalyze, btnRename, btnUpdate, lblStatus, lblSummary, btnExport, btnSync, progress;
     RECT panel[2], stripe[2], hdrRect[2];
     HBRUSH brBg[2], brFace;
     HIMAGELIST sysImg;
@@ -143,6 +147,37 @@ static void Pump(void) {
 }
 
 static void SetStatus(const wchar_t *t) { SetWindowTextW(g.lblStatus, t); }
+
+/* ---------- reglages : %APPDATA%\SyncDuo\SyncDuo.ini (UTF-16, accents conserves) ---------- */
+static wchar_t g_dataDir[MAX_PATH], g_ini[MAX_PATH];
+
+static const wchar_t *DataDir(void) {
+    if (!g_dataDir[0]) {
+        wchar_t base[MAX_PATH];
+        if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, base))) wcscpy(base, L".");
+        _snwprintf(g_dataDir, MAX_PATH, L"%s\\SyncDuo", base);
+        g_dataDir[MAX_PATH - 1] = 0;
+        CreateDirectoryW(g_dataDir, NULL);
+    }
+    return g_dataDir;
+}
+
+static const wchar_t *IniPath(void) {
+    if (!g_ini[0]) {
+        _snwprintf(g_ini, MAX_PATH, L"%s\\SyncDuo.ini", DataDir());
+        g_ini[MAX_PATH - 1] = 0;
+        if (GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES) {   /* BOM UTF-16 : l'API INI gere alors Unicode */
+            HANDLE h = CreateFileW(g_ini, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (h != INVALID_HANDLE_VALUE) { const unsigned char bom[2] = { 0xFF, 0xFE }; DWORD w; WriteFile(h, bom, 2, &w, NULL); CloseHandle(h); }
+        }
+    }
+    return g_ini;
+}
+
+static void IniSet(const wchar_t *k, const wchar_t *v) { WritePrivateProfileStringW(L"SyncDuo", k, v, IniPath()); }
+static void IniGet(const wchar_t *k, wchar_t *out, DWORD n) { GetPrivateProfileStringW(L"SyncDuo", k, L"", out, n, IniPath()); }
+static int  IniInt(const wchar_t *k, int def) { return (int)GetPrivateProfileIntW(L"SyncDuo", k, def, IniPath()); }
+static void IniSetInt(const wchar_t *k, int v) { wchar_t b[16]; _snwprintf(b, 16, L"%d", v); b[15] = 0; IniSet(k, b); }
 
 static void FormatSize(ULONGLONG b, wchar_t *out, size_t n) {
     if (b >= (1ULL << 30)) _snwprintf(out, n, L"%.1f Go", (double)b / 1073741824.0);
@@ -488,6 +523,7 @@ static void SetBusy(int mode) {
     }
     EnableWindow(g.btnAnalyze, en);
     EnableWindow(g.btnRename, en);
+    EnableWindow(g.btnUpdate, en);
     EnableWindow(g.btnExport, en);
     EnableWindow(g.btnSync, mode != BUSY_ANALYZE);
     SetWindowTextW(g.btnSync, mode == BUSY_SYNC ? L"Annuler" : L"Synchroniser la sélection");
@@ -859,7 +895,7 @@ static void ExportReport(void) {
    ===================================================================== */
 enum { RID_HINT = 2000, RID_LBL_SCOPE, RID_RAD_A, RID_RAD_B, RID_RAD_AB, RID_CHK_SUB, RID_CHK_SEL,
        RID_LBL_FIND, RID_ED_FIND, RID_LBL_REPL, RID_ED_REPL, RID_CHK_CASE, RID_CHK_EXT,
-       RID_COUNT, RID_LIST, RID_BTN_GO, RID_BTN_CLOSE };
+       RID_COUNT, RID_LIST, RID_BTN_GO, RID_BTN_CLOSE, RID_BTN_UNDO };
 enum { RS_NONE, RS_OK, RS_EXISTS, RS_DUP, RS_INVALID, RS_EMPTY, RS_DONE, RS_ERROR };
 static const wchar_t *RS_TXT[] = {
     L"", L"Prêt", L"Conflit : ce nom existe déjà", L"Conflit : même nom pour plusieurs fichiers",
@@ -869,7 +905,7 @@ static const wchar_t *RS_TXT[] = {
 typedef struct { int side; wchar_t *rel; wchar_t *newRel; int status; } RenItem;
 typedef struct {
     HWND hwnd, owner;
-    HWND edFind, edRepl, lblCount, list, btnGo;
+    HWND edFind, edRepl, lblCount, list, btnGo, btnUndo;
     RenItem *items; size_t n, cap;
     wchar_t *root[2];
     int selCount, missing;
@@ -1132,6 +1168,116 @@ static void RenUpdateScopeUi(void) {
     EnableWindow(GetDlgItem(gr->hwnd, RID_CHK_SUB), !sel);
 }
 
+/* ---- journal du dernier renommage (%APPDATA%\SyncDuo\last_rename.txt, UTF-8) : permet l'annulation ---- */
+static const wchar_t *JournalPath(void) {
+    static wchar_t p[MAX_PATH];
+    _snwprintf(p, MAX_PATH, L"%s\\last_rename.txt", DataDir()); p[MAX_PATH - 1] = 0;
+    return p;
+}
+
+static void JournalWrite(wchar_t **from, wchar_t **to, size_t n) {
+    HANDLE h = CreateFileW(JournalPath(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    for (size_t i = 0; i < n; i++) {
+        wchar_t *line = xmalloc((wcslen(from[i]) + wcslen(to[i]) + 3) * sizeof(wchar_t));
+        wcscpy(line, from[i]); wcscat(line, L"\t"); wcscat(line, to[i]); wcscat(line, L"\n");
+        int bl = WideCharToMultiByte(CP_UTF8, 0, line, -1, NULL, 0, NULL, NULL);
+        char *b = xmalloc((size_t)bl);
+        WideCharToMultiByte(CP_UTF8, 0, line, -1, b, bl, NULL, NULL);
+        DWORD w; WriteFile(h, b, (DWORD)(bl - 1), &w, NULL);
+        free(b); free(line);
+    }
+    CloseHandle(h);
+}
+
+/* renvoie le nombre de paires (ancien chemin, nouveau chemin) du dernier lot */
+static size_t JournalRead(wchar_t ***from, wchar_t ***to) {
+    *from = NULL; *to = NULL;
+    HANDLE h = CreateFileW(JournalPath(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    DWORD sz = GetFileSize(h, NULL), r = 0;
+    if (sz == 0 || sz == INVALID_FILE_SIZE) { CloseHandle(h); return 0; }
+    char *b = xmalloc((size_t)sz + 1);
+    ReadFile(h, b, sz, &r, NULL); CloseHandle(h);
+    int wl = MultiByteToWideChar(CP_UTF8, 0, b, (int)r, NULL, 0);
+    wchar_t *w = xmalloc(((size_t)wl + 1) * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, b, (int)r, w, wl); w[wl] = 0;
+    free(b);
+    size_t n = 0, cap = 0;
+    wchar_t *p = w;
+    while (*p) {
+        wchar_t *e = wcschr(p, L'\n');
+        if (e) *e = 0;
+        size_t l = wcslen(p);
+        if (l && p[l - 1] == L'\r') p[l - 1] = 0;
+        wchar_t *tab = wcschr(p, L'\t');
+        if (tab) {
+            *tab = 0;
+            if (n == cap) { cap = cap ? cap * 2 : 64; *from = xrealloc(*from, cap * sizeof(wchar_t *)); *to = xrealloc(*to, cap * sizeof(wchar_t *)); }
+            (*from)[n] = wdup(p); (*to)[n] = wdup(tab + 1); n++;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    free(w);
+    return n;
+}
+
+static void JournalFree(wchar_t **from, wchar_t **to, size_t n) {
+    for (size_t i = 0; i < n; i++) { free(from[i]); free(to[i]); }
+    free(from); free(to);
+}
+
+static void RenUpdateUndo(void) {
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    BOOL en = GetFileAttributesExW(JournalPath(), GetFileExInfoStandard, &d) && (d.nFileSizeLow > 0 || d.nFileSizeHigh > 0);
+    EnableWindow(gr->btnUndo, en);
+}
+
+/* apres un changement sur disque : relit (mode dossier) ou ferme pour relancer l'analyse (mode selection) */
+static void RenAfterChange(void) {
+    if (RenChecked(RID_CHK_SEL)) { PostMessageW(gr->hwnd, WM_CLOSE, 0, 0); return; }
+    RenScanAll();
+    RenRecompute();
+}
+
+/* annule le dernier lot : chaque fichier retrouve son nom d'avant (sans jamais ecraser) */
+static void RenUndo(void) {
+    wchar_t **jf, **jt;
+    size_t n = JournalRead(&jf, &jt);
+    if (n == 0) { MessageBoxW(gr->hwnd, L"Aucun renommage à annuler.", L"SyncDuo", MB_ICONINFORMATION); RenUpdateUndo(); return; }
+    wchar_t msg[500];
+    _snwprintf(msg, 500, L"Annuler le dernier renommage (%d fichier(s)) ?\n\nChaque fichier retrouvera son nom précédent.", (int)n); msg[499] = 0;
+    if (MessageBoxW(gr->hwnd, msg, L"Annuler le dernier renommage", MB_YESNO | MB_ICONQUESTION) != IDYES) { JournalFree(jf, jt, n); return; }
+    HCURSOR cur = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    int ok = 0, skip = 0, nerr = 0;
+    for (size_t k = n; k-- > 0; ) {
+        wchar_t *lt = LongPath(jt[k]), *lf = LongPath(jf[k]);
+        if (GetFileAttributesW(lt) == INVALID_FILE_ATTRIBUTES) skip++;                                  /* le fichier renomme n'est plus la */
+        else if (GetFileAttributesW(lf) != INVALID_FILE_ATTRIBUTES && _wcsicmp(jf[k], jt[k]) != 0) skip++; /* l'ancien nom est deja pris */
+        else if (MoveFileExW(lt, lf, 0)) ok++;
+        else nerr++;
+        free(lt); free(lf);
+    }
+    SetCursor(cur);
+    JournalFree(jf, jt, n);
+    if (ok > 0) { DeleteFileW(JournalPath()); gr->changed = TRUE; }
+    wchar_t res[500];
+    _snwprintf(res, 500, L"%d fichier(s) restauré(s).%s", ok, (skip || nerr) ? L"\n" : L"");
+    res[499] = 0;
+    if (skip) { wchar_t t[160]; _snwprintf(t, 160, L"\n%d ignoré(s) : fichier introuvable ou ancien nom déjà utilisé.", skip); t[159] = 0; wcsncat(res, t, 499 - wcslen(res)); }
+    if (nerr) { wchar_t t[80]; _snwprintf(t, 80, L"\n%d erreur(s).", nerr); t[79] = 0; wcsncat(res, t, 499 - wcslen(res)); }
+    MessageBoxW(gr->hwnd, res, L"Annulation du renommage", (skip || nerr) ? MB_ICONWARNING : MB_ICONINFORMATION);
+    RenUpdateUndo();
+    if (ok > 0) RenAfterChange();
+}
+
+static void RenSaveOptions(void) {
+    IniSetInt(L"RenSub", RenChecked(RID_CHK_SUB) ? 1 : 0);
+    IniSetInt(L"RenExt", RenChecked(RID_CHK_EXT) ? 1 : 0);
+    IniSetInt(L"RenCase", RenChecked(RID_CHK_CASE) ? 1 : 0);
+}
+
 /* execute les renommages "Pret" */
 static void RenApply(void) {
     int ready = 0;
@@ -1150,6 +1296,8 @@ static void RenApply(void) {
     HCURSOR old = SetCursor(LoadCursorW(NULL, IDC_WAIT));
     int ok = 0, nerr = 0, shown = 0;
     wchar_t *errs[6];
+    wchar_t **jf = xmalloc((size_t)ready * sizeof(wchar_t *)), **jt = xmalloc((size_t)ready * sizeof(wchar_t *));
+    size_t nj = 0;
     for (size_t i = 0; i < gr->n; i++) {
         RenItem *it = &gr->items[i];
         if (it->status != RS_OK || !gr->root[it->side]) continue;
@@ -1157,7 +1305,10 @@ static void RenApply(void) {
         wchar_t *pn = JoinPath(gr->root[it->side], it->newRel);
         wchar_t *lo = LongPath(po), *ln = LongPath(pn);
         /* pas de MOVEFILE_REPLACE_EXISTING : on n'ecrase jamais un fichier */
-        if (MoveFileExW(lo, ln, 0)) { it->status = RS_DONE; ok++; }
+        if (MoveFileExW(lo, ln, 0)) {
+            it->status = RS_DONE; ok++;
+            if (nj < (size_t)ready) { jf[nj] = wdup(po); jt[nj] = wdup(pn); nj++; }
+        }
         else {
             DWORD err = GetLastError();
             it->status = RS_ERROR; nerr++;
@@ -1175,6 +1326,9 @@ static void RenApply(void) {
     }
     SetCursor(old);
     if (ok > 0) gr->changed = TRUE;
+    if (nj > 0) JournalWrite(jf, jt, nj);      /* garde ce lot pour "Annuler le dernier renommage" */
+    JournalFree(jf, jt, nj);
+    RenUpdateUndo();
 
     wchar_t *res = xmalloc(6000 * sizeof(wchar_t));
     _snwprintf(res, 6000, L"%d fichier(s) renommé(s).", ok);
@@ -1187,13 +1341,10 @@ static void RenApply(void) {
     MessageBoxW(gr->hwnd, res, nerr ? L"Renommage terminé avec erreurs" : L"Renommage terminé", nerr ? MB_ICONWARNING : MB_ICONINFORMATION);
     free(res);
 
-    /* mode "lignes selectionnees" : les listes de la fenetre principale sont perimees,
-       on ferme pour que SyncDuo relance l'analyse */
-    if (ok > 0 && RenChecked(RID_CHK_SEL)) { PostMessageW(gr->hwnd, WM_CLOSE, 0, 0); return; }
-
-    /* mode dossier : on relit le disque pour refleter l'etat reel */
-    RenScanAll();
-    RenRecompute();
+    /* mode "lignes selectionnees" : les listes de la fenetre principale sont perimees, on ferme
+       pour que SyncDuo relance l'analyse ; mode dossier : on relit le disque */
+    if (ok > 0) RenAfterChange();
+    else { RenScanAll(); RenRecompute(); }
 }
 
 static RenItem *RenItemAt(int idx) {
@@ -1216,6 +1367,8 @@ static LRESULT CALLBACK RenWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RenUpdateScopeUi(); RenScanAll(); RenRecompute();
         } else if (id == RID_BTN_GO && code == BN_CLICKED) {
             RenApply();
+        } else if (id == RID_BTN_UNDO && code == BN_CLICKED) {
+            RenUndo();
         } else if (id == RID_BTN_CLOSE || id == IDCANCEL) {
             SendMessageW(h, WM_CLOSE, 0, 0);
         }
@@ -1256,6 +1409,7 @@ static LRESULT CALLBACK RenWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     }
     case WM_CLOSE:
+        RenSaveOptions();
         EnableWindow(gr->owner, TRUE);
         DestroyWindow(h);
         return 0;
@@ -1371,6 +1525,9 @@ static BOOL RenameDialog(HWND owner, BOOL selDefault) {
     MoveWindow(ctx.btnGo, cw - mg - S(110) - S(10) - S(150), ch - S(44), S(150), S(32), TRUE);
     MoveWindow(btnClose, cw - mg - S(110), ch - S(44), S(110), S(32), TRUE);
     EnableWindow(ctx.btnGo, FALSE);
+    ctx.btnUndo = RMk(d, L"BUTTON", L"Annuler le dernier renommage", WS_TABSTOP | BS_PUSHBUTTON, 0, RID_BTN_UNDO);
+    MoveWindow(ctx.btnUndo, mg, ch - S(44), S(240), S(32), TRUE);
+    RenUpdateUndo();
 
     /* valeurs par defaut */
     {
@@ -1380,8 +1537,9 @@ static BOOL RenameDialog(HWND owner, BOOL selDefault) {
         free(pa); free(pb);
         CheckRadioButton(d, RID_RAD_A, RID_RAD_AB, rad);
     }
-    CheckDlgButton(d, RID_CHK_SUB, BST_CHECKED);
-    CheckDlgButton(d, RID_CHK_EXT, BST_CHECKED);
+    CheckDlgButton(d, RID_CHK_SUB, IniInt(L"RenSub", 1) ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(d, RID_CHK_EXT, IniInt(L"RenExt", 1) ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(d, RID_CHK_CASE, IniInt(L"RenCase", 0) ? BST_CHECKED : BST_UNCHECKED);
     if (selDefault && ctx.selCount > 0) CheckDlgButton(d, RID_CHK_SEL, BST_CHECKED);
     RenUpdateScopeUi();
     RenScanAll();
@@ -1584,9 +1742,10 @@ static void Relayout(void) {
         MoveWindow(g.tree[s], x + S(8), ty, colW - S(16), yTop + topH - ty - S(8), TRUE);
     }
     int yBar = yTop + topH + gap;
-    int xRen = m + S(128), wRen = S(160), xLbl = xRen + wRen + S(12);
+    int xRen = m + S(128), wRen = S(160), xUpd = xRen + wRen + S(8), wUpd = S(200), xLbl = xUpd + wUpd + S(12);
     MoveWindow(g.btnAnalyze, m, yBar + S(7), S(120), S(30), TRUE);
     MoveWindow(g.btnRename, xRen, yBar + S(7), wRen, S(30), TRUE);
+    MoveWindow(g.btnUpdate, xUpd, yBar + S(7), wUpd, S(30), TRUE);
     MoveWindow(g.lblStatus, xLbl, yBar + S(7), W - m - xLbl, S(30), TRUE);
 
     int yList = yBar + barH;
@@ -1621,8 +1780,8 @@ static void CreateFonts(void) {
 }
 
 static void ApplyFonts(void) {
-    HWND all[] = { g.btnAnalyze, g.btnRename, g.lblStatus, g.lblSummary, g.btnExport, g.btnSync, g.progress };
-    for (int i = 0; i < 7; i++) SendMessageW(all[i], WM_SETFONT, (WPARAM)g.fNormal, TRUE);
+    HWND all[] = { g.btnAnalyze, g.btnRename, g.btnUpdate, g.lblStatus, g.lblSummary, g.btnExport, g.btnSync, g.progress };
+    for (int i = 0; i < 8; i++) SendMessageW(all[i], WM_SETFONT, (WPARAM)g.fNormal, TRUE);
     for (int s = 0; s < 2; s++) {
         SendMessageW(g.edit[s], WM_SETFONT, (WPARAM)g.fNormal, TRUE);
         SendMessageW(g.btn[s], WM_SETFONT, (WPARAM)g.fNormal, TRUE);
@@ -1675,6 +1834,7 @@ static void CreateControls(void) {
     }
     g.btnAnalyze = Mk(L"BUTTON", L"Analyser", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_ANALYZE);
     g.btnRename  = Mk(L"BUTTON", L"Renommer en lot...", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_RENAME);
+    g.btnUpdate  = Mk(L"BUTTON", L"Rechercher une mise à jour", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_UPDATE);
     g.lblStatus  = Mk(L"STATIC", L"Choisissez les deux sources (ou glissez-déposez des dossiers / lecteurs dans la fenêtre) puis cliquez sur Analyser.  F2 : renommer.  Clic droit ou double-clic sur une ligne : changer le sens (A \u2192 B, B \u2192 A, Ignorer).", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_STATUS);
     g.lblSummary = Mk(L"STATIC", L"0 opération(s) sélectionnée(s) - 0 o à copier", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_SUMMARY);
     g.btnExport  = Mk(L"BUTTON", L"Exporter le rapport", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_EXPORT);
@@ -1683,6 +1843,247 @@ static void CreateControls(void) {
     ShowWindow(g.progress, SW_HIDE);
     SendMessageW(g.progress, PBM_SETRANGE32, 0, 1000);
     ApplyFonts();
+}
+
+/* ---------- memorisation des reglages ---------- */
+static void LoadSettings(void) {
+    wchar_t b[4096];
+    for (int s = 0; s < 2; s++) {
+        IniGet(s ? L"SourceB" : L"SourceA", b, 4096);
+        if (b[0] && IsDirectory(b)) { SetWindowTextW(g.edit[s], b); RefreshTreeFromEdit(s); }
+    }
+}
+
+static void SaveSettings(void) {
+    wchar_t b[4096];
+    for (int s = 0; s < 2; s++) {
+        GetWindowTextW(g.edit[s], b, 4096);
+        IniSet(s ? L"SourceB" : L"SourceA", b);
+    }
+}
+
+/* =====================================================================
+   MISE A JOUR EN LIGNE
+   Source : depot GitHub agentia-GIT/Syn-Duo, branche main, fichier
+   version.json (version, exe, sha256_exe, notes). Rien n'est installe
+   sans votre accord, et le fichier telecharge est refuse si son SHA-256
+   ne correspond pas a celui de version.json.
+   ===================================================================== */
+#define UPD_BASE  L"https://raw.githubusercontent.com/agentia-GIT/Syn-Duo/main/"
+#define UPD_PAGE  L"https://github.com/agentia-GIT/Syn-Duo"
+
+typedef struct { wchar_t ver[32], exe[420], notes[700]; char sha[72]; BOOL avail; } UpdInfo;
+static UpdInfo g_upd;
+static volatile LONG g_updBusy = 0;
+
+static void ParseVer(const wchar_t *s, int v[4]) {
+    v[0] = v[1] = v[2] = v[3] = 0;
+    swscanf(s, L"%d.%d.%d.%d", &v[0], &v[1], &v[2], &v[3]);
+}
+static int CmpVer(const wchar_t *a, const wchar_t *b) {
+    int x[4], y[4];
+    ParseVer(a, x); ParseVer(b, y);
+    for (int i = 0; i < 4; i++) if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
+    return 0;
+}
+
+/* valeur texte d'une cle JSON ("cle": "valeur") ; suffisant pour version.json */
+static BOOL JsonStr(const char *j, const char *key, char *out, size_t n) {
+    char pat[64];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *p = strstr(j, pat);
+    if (!p) return FALSE;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return FALSE;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '"') return FALSE;
+    p++;
+    size_t k = 0;
+    while (*p && *p != '"' && k + 1 < n) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            char c = *p++;
+            out[k++] = (c == 'n' || c == 't') ? ' ' : c;
+        } else out[k++] = *p++;
+    }
+    out[k] = 0;
+    return TRUE;
+}
+
+static BOOL Sha256File(const wchar_t *path, char hex[65]) {
+    BOOL ok = FALSE;
+    HCRYPTPROV prov = 0; HCRYPTHASH hash = 0;
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    if (CryptAcquireContextW(&prov, NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) && CryptCreateHash(prov, CALG_SHA_256, 0, 0, &hash)) {
+        BYTE *buf = xmalloc(65536); DWORD r;
+        ok = TRUE;
+        while (ReadFile(h, buf, 65536, &r, NULL) && r) { if (!CryptHashData(hash, buf, r, 0)) { ok = FALSE; break; } }
+        free(buf);
+        if (ok) {
+            BYTE d[32]; DWORD dl = 32;
+            if (CryptGetHashParam(hash, HP_HASHVAL, d, &dl, 0) && dl == 32) { for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]); hex[64] = 0; }
+            else ok = FALSE;
+        }
+    }
+    if (hash) CryptDestroyHash(hash);
+    if (prov) CryptReleaseContext(prov, 0);
+    CloseHandle(h);
+    return ok;
+}
+
+/* lit %APPDATA%\SyncDuo\version.json (telecharge par le thread) */
+static BOOL ReadUpdateInfo(void) {
+    wchar_t path[MAX_PATH];
+    _snwprintf(path, MAX_PATH, L"%s\\version.json", DataDir()); path[MAX_PATH - 1] = 0;
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    char *b = xmalloc(16385); DWORD r = 0;
+    ReadFile(h, b, 16384, &r, NULL); CloseHandle(h);
+    b[r] = 0;
+    char ver[40], exe[300], sha[80], notes[900];
+    BOOL ok = JsonStr(b, "version", ver, sizeof ver) && JsonStr(b, "exe", exe, sizeof exe) && JsonStr(b, "sha256_exe", sha, sizeof sha);
+    if (!JsonStr(b, "notes", notes, sizeof notes)) notes[0] = 0;
+    free(b);
+    if (!ok || strlen(sha) != 64) return FALSE;
+    if (strstr(exe, "://") || strstr(exe, "..") || exe[0] == '/' || exe[0] == '\\') return FALSE;   /* chemin relatif du depot uniquement */
+    ZeroMemory(&g_upd, sizeof g_upd);
+    MultiByteToWideChar(CP_UTF8, 0, ver, -1, g_upd.ver, 32);
+    wchar_t rel[300];
+    MultiByteToWideChar(CP_UTF8, 0, exe, -1, rel, 300);
+    _snwprintf(g_upd.exe, 420, L"%s%s", UPD_BASE, rel); g_upd.exe[419] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, notes, -1, g_upd.notes, 700);
+    for (int i = 0; i < 64; i++) g_upd.sha[i] = (char)((sha[i] >= 'A' && sha[i] <= 'Z') ? sha[i] + 32 : sha[i]);
+    g_upd.sha[64] = 0;
+    return TRUE;
+}
+
+static DWORD WINAPI UpdThread(LPVOID p) {
+    wchar_t url[200], dst[MAX_PATH];
+    _snwprintf(url, 200, UPD_BASE L"version.json?t=%lu", GetTickCount()); url[199] = 0;
+    _snwprintf(dst, MAX_PATH, L"%s\\version.json", DataDir()); dst[MAX_PATH - 1] = 0;
+    DeleteFileW(dst);
+    HRESULT hr = URLDownloadToFileW(NULL, url, dst, 0, NULL);
+    PostMessageW(g.hwnd, WM_APP_UPDCHK, SUCCEEDED(hr) ? 1 : 0, (LPARAM)p);
+    return 0;
+}
+
+static void StartUpdateCheck(BOOL manual) {
+    if (InterlockedCompareExchange(&g_updBusy, 1, 0) != 0) return;
+    DataDir(); IniPath();                         /* initialises ici, pas dans le thread */
+    HANDLE t = CreateThread(NULL, 0, UpdThread, (LPVOID)(INT_PTR)(manual ? 1 : 0), 0, NULL);
+    if (t) CloseHandle(t); else InterlockedExchange(&g_updBusy, 0);
+    if (manual) SetStatus(L"Recherche d'une mise à jour...");
+}
+
+static void InstallUpdate(void) {
+    if (g.busy != BUSY_NONE) { MessageBoxW(g.hwnd, L"Terminez d'abord l'opération en cours.", L"SyncDuo", MB_ICONINFORMATION); return; }
+    wchar_t self[MAX_PATH], neu[MAX_PATH + 8], old[MAX_PATH + 8], url[500], msg[900];
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    _snwprintf(neu, MAX_PATH + 8, L"%s.new", self);
+    _snwprintf(old, MAX_PATH + 8, L"%s.old", self);
+    _snwprintf(url, 500, L"%s?t=%lu", g_upd.exe, GetTickCount()); url[499] = 0;
+
+    HCURSOR cur = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    SetStatus(L"Téléchargement de la mise à jour...");
+    DeleteFileW(neu);
+    HRESULT hr = URLDownloadToFileW(NULL, url, neu, 0, NULL);
+    SetCursor(cur);
+    if (FAILED(hr)) {
+        DeleteFileW(neu);
+        SetStatus(L"Mise à jour : téléchargement impossible.");
+        MessageBoxW(g.hwnd, L"Le téléchargement a échoué (connexion Internet ou dépôt indisponible).\nRéessayez plus tard.", L"Mise à jour", MB_ICONWARNING);
+        return;
+    }
+    /* controles : taille, signature "MZ", SHA-256 identique a version.json */
+    BOOL good = FALSE; char got[65] = "";
+    {
+        HANDLE h = CreateFileW(neu, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD sz = GetFileSize(h, NULL), r = 0; char mz[2] = { 0, 0 };
+            ReadFile(h, mz, 2, &r, NULL); CloseHandle(h);
+            if (sz > 100000 && sz != INVALID_FILE_SIZE && r == 2 && mz[0] == 'M' && mz[1] == 'Z' && Sha256File(neu, got) && strcmp(got, g_upd.sha) == 0) good = TRUE;
+        }
+    }
+    if (!good) {
+        DeleteFileW(neu);
+        SetStatus(L"Mise à jour refusée : fichier corrompu.");
+        MessageBoxW(g.hwnd, L"Le fichier téléchargé est incomplet ou son empreinte SHA-256 ne correspond pas à celle de version.json.\nLa mise à jour est annulée : rien n'a été modifié.", L"Mise à jour", MB_ICONERROR);
+        return;
+    }
+    /* un exe en cours d'execution peut etre renomme (pas ecrase) : ancien -> .old, nouveau -> nom d'origine */
+    DeleteFileW(old);
+    if (!MoveFileExW(self, old, 0)) {
+        DeleteFileW(neu);
+        SetStatus(L"Mise à jour impossible : dossier protégé en écriture.");
+        _snwprintf(msg, 900, L"SyncDuo ne peut pas se remplacer dans son dossier actuel (droits insuffisants).\n\nDéplacez SyncDuo.exe dans un dossier modifiable (par exemple Documents), ou téléchargez la nouvelle version à la main :\n%s", UPD_PAGE);
+        msg[899] = 0;
+        MessageBoxW(g.hwnd, msg, L"Mise à jour", MB_ICONWARNING);
+        return;
+    }
+    if (!MoveFileExW(neu, self, 0)) {
+        MoveFileExW(old, self, 0);                 /* retour arriere */
+        DeleteFileW(neu);
+        MessageBoxW(g.hwnd, L"Le remplacement a échoué ; l'ancienne version a été restaurée.", L"Mise à jour", MB_ICONERROR);
+        return;
+    }
+    g_upd.avail = FALSE;
+    SetWindowTextW(g.btnUpdate, L"Rechercher une mise à jour");
+    _snwprintf(msg, 900, L"SyncDuo %s est installé.\n\nRedémarrer maintenant ?", g_upd.ver); msg[899] = 0;
+    if (MessageBoxW(g.hwnd, msg, L"Mise à jour terminée", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+        STARTUPINFOW si; PROCESS_INFORMATION pi;
+        ZeroMemory(&si, sizeof si); si.cb = sizeof si; ZeroMemory(&pi, sizeof pi);
+        if (CreateProcessW(self, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); DestroyWindow(g.hwnd); return; }
+    }
+    SetStatus(L"Mise à jour installée : elle sera active au prochain démarrage.");
+}
+
+static void PromptInstall(void) {
+    wchar_t msg[1400];
+    _snwprintf(msg, 1400, L"Une nouvelle version est disponible : %s (vous utilisez la %s).\n\n%s\n\nTélécharger et installer maintenant ?", g_upd.ver, APP_VERSION, g_upd.notes);
+    msg[1399] = 0;
+    if (MessageBoxW(g.hwnd, msg, L"Mise à jour de SyncDuo", MB_YESNO | MB_ICONQUESTION) == IDYES) InstallUpdate();
+}
+
+/* resultat du thread de verification */
+static void OnUpdateChecked(BOOL downloaded, BOOL manual) {
+    InterlockedExchange(&g_updBusy, 0);
+    if (!downloaded || !ReadUpdateInfo()) {
+        if (manual) {
+            SetStatus(L"Mise à jour : serveur injoignable.");
+            MessageBoxW(g.hwnd, L"Impossible de lire les informations de version (connexion Internet ou dépôt indisponible).", L"Mise à jour", MB_ICONWARNING);
+        }
+        return;
+    }
+    g_upd.avail = CmpVer(g_upd.ver, APP_VERSION) > 0;
+    if (g_upd.avail) {
+        wchar_t t[100]; _snwprintf(t, 100, L"Mise à jour disponible (%s)", g_upd.ver); t[99] = 0;
+        SetWindowTextW(g.btnUpdate, t);
+        SetStatus(L"Une nouvelle version de SyncDuo est disponible : cliquez sur le bouton de mise à jour.");
+        if (manual) PromptInstall();
+    } else {
+        SetWindowTextW(g.btnUpdate, L"Rechercher une mise à jour");
+        if (manual) {
+            wchar_t m[200]; _snwprintf(m, 200, L"SyncDuo est à jour (version %s).", APP_VERSION); m[199] = 0;
+            SetStatus(m);
+            MessageBoxW(g.hwnd, m, L"Mise à jour", MB_ICONINFORMATION);
+        }
+    }
+}
+
+static void OnUpdateButton(void) {
+    if (g.busy != BUSY_NONE) return;
+    if (g_upd.avail) PromptInstall(); else StartUpdateCheck(TRUE);
+}
+
+/* supprime l'ancienne version laissee par une mise a jour precedente */
+static void CleanupOldExe(void) {
+    wchar_t self[MAX_PATH], old[MAX_PATH + 8];
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    _snwprintf(old, MAX_PATH + 8, L"%s.old", self);
+    DeleteFileW(old);
 }
 
 /* ---------- procedure principale ---------- */
@@ -1758,6 +2159,11 @@ static LRESULT OnNotify(NMHDR *nm) {
         case LVN_KEYDOWN: {
             NMLVKEYDOWN *kd = (NMLVKEYDOWN *)nm;
             if (kd->wVKey == VK_F2 && g.busy == BUSY_NONE) PostMessageW(g.hwnd, WM_APP_RENAME, 1, 0);
+            if (kd->wVKey == L'A' && (GetKeyState(VK_CONTROL) & 0x8000)) {      /* Ctrl+A : tout selectionner */
+                LVITEMW all; ZeroMemory(&all, sizeof all);
+                all.stateMask = LVIS_SELECTED; all.state = LVIS_SELECTED;
+                SendMessageW(g.list[side], LVM_SETITEMSTATE, (WPARAM)-1, (LPARAM)&all);
+            }
             return 0;
         }
         case NM_RCLICK:
@@ -1841,6 +2247,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         CreateControls();
         EnableDropTargets();
         Relayout();
+        if (!(g.argc >= 2 && wcscmp(g.argv[1], L"--selftest") == 0)) {
+            CleanupOldExe();
+            LoadSettings();
+            if (IniInt(L"AutoUpdate", 1)) StartUpdateCheck(FALSE);
+        }
         return 0;
     case WM_SIZE:
         if (wp != SIZE_MINIMIZED && g.progress) Relayout();
@@ -1899,6 +2310,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DoAnalyze();
         } else if (id == ID_RENAME && code == BN_CLICKED) {
             DoRename(FALSE);
+        } else if (id == ID_UPDATE && code == BN_CLICKED) {
+            OnUpdateButton();
         } else if (id == ID_SYNC && code == BN_CLICKED) {
             DoSync();
         } else if (id == ID_EXPORT && code == BN_CLICKED) {
@@ -1923,6 +2336,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_RENAME:
         DoRename(wp != 0);
         return 0;
+    case WM_APP_UPDCHK:
+        OnUpdateChecked(wp != 0, lp != 0);
+        return 0;
     case WM_NOTIFY:
         return OnNotify((NMHDR *)lp);
     case WM_CLOSE:
@@ -1930,6 +2346,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        SaveSettings();
         FreeAnalysis();
         PostQuitMessage(0);
         return 0;

@@ -1,0 +1,11 @@
+# Copies de travail locales (pas dans le depot)
+Application Windows/
+SyncDuo_source.zip
+*.zip
+# Fichiers temporaires de compilation / mise a jour
+*.new
+*.old
+*.obj
+*.o
+Thumbs.db
+desktop.ini
