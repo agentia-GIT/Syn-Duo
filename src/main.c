@@ -19,7 +19,7 @@
 #include <wincrypt.h>
 #include <urlmon.h>
 
-#define APP_VERSION L"1.2.1"
+#define APP_VERSION L"1.3.0"
 #define APP_TITLE L"SyncDuo " APP_VERSION L" - Synchronisation bidirectionnelle"
 #define WM_APP_REFRESH (WM_APP + 1)
 #define WM_APP_RENAME  (WM_APP + 2)
@@ -65,7 +65,7 @@ typedef struct {
     HINSTANCE hInst;
     HWND hwnd;
     int dpi;
-    HFONT fNormal, fBold, fTitle;
+    HFONT fNormal, fBold, fTitle, fGear;
     HWND edit[2], btn[2], tree[2], list[2], all[2], none[2], title[2], hdr[2];
     HWND btnAnalyze, btnRename, btnUpdate, lblStatus, lblSummary, btnExport, btnSync, progress;
     RECT panel[2], stripe[2], hdrRect[2];
@@ -1742,7 +1742,7 @@ static void Relayout(void) {
         MoveWindow(g.tree[s], x + S(8), ty, colW - S(16), yTop + topH - ty - S(8), TRUE);
     }
     int yBar = yTop + topH + gap;
-    int xRen = m + S(128), wRen = S(160), xUpd = xRen + wRen + S(8), wUpd = S(200), xLbl = xUpd + wUpd + S(12);
+    int xRen = m + S(128), wRen = S(160), xUpd = xRen + wRen + S(8), wUpd = S(170), xLbl = xUpd + wUpd + S(12);
     MoveWindow(g.btnAnalyze, m, yBar + S(7), S(120), S(30), TRUE);
     MoveWindow(g.btnRename, xRen, yBar + S(7), wRen, S(30), TRUE);
     MoveWindow(g.btnUpdate, xUpd, yBar + S(7), wUpd, S(30), TRUE);
@@ -1774,9 +1774,11 @@ static void CreateFonts(void) {
     if (g.fNormal) DeleteObject(g.fNormal);
     if (g.fBold) DeleteObject(g.fBold);
     if (g.fTitle) DeleteObject(g.fTitle);
+    if (g.fGear) DeleteObject(g.fGear);
     g.fNormal = CreateFontW(-MulDiv(9, g.dpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     g.fBold   = CreateFontW(-MulDiv(10, g.dpi, 72), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     g.fTitle  = CreateFontW(-MulDiv(10, g.dpi, 72), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g.fGear   = CreateFontW(-MulDiv(10, g.dpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI Symbol");
 }
 
 static void ApplyFonts(void) {
@@ -1793,6 +1795,7 @@ static void ApplyFonts(void) {
         SendMessageW(g.hdr[s], WM_SETFONT, (WPARAM)g.fBold, TRUE);
     }
     SendMessageW(g.btnSync, WM_SETFONT, (WPARAM)g.fBold, TRUE);
+    SendMessageW(g.btnUpdate, WM_SETFONT, (WPARAM)g.fGear, TRUE);
 }
 
 static HWND Mk(const wchar_t *cls, const wchar_t *txt, DWORD style, DWORD ex, int id) {
@@ -1834,7 +1837,7 @@ static void CreateControls(void) {
     }
     g.btnAnalyze = Mk(L"BUTTON", L"Analyser", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_ANALYZE);
     g.btnRename  = Mk(L"BUTTON", L"Renommer en lot...", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_RENAME);
-    g.btnUpdate  = Mk(L"BUTTON", L"Rechercher une mise à jour", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_UPDATE);
+    g.btnUpdate  = Mk(L"BUTTON", L"\u2699  v" APP_VERSION, WS_TABSTOP | BS_PUSHBUTTON, 0, ID_UPDATE);
     g.lblStatus  = Mk(L"STATIC", L"Choisissez les deux sources (ou glissez-déposez des dossiers / lecteurs dans la fenêtre) puis cliquez sur Analyser.  F2 : renommer.  Clic droit ou double-clic sur une ligne : changer le sens (A \u2192 B, B \u2192 A, Ignorer).", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_STATUS);
     g.lblSummary = Mk(L"STATIC", L"0 opération(s) sélectionnée(s) - 0 o à copier", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_SUMMARY);
     g.btnExport  = Mk(L"BUTTON", L"Exporter le rapport", WS_TABSTOP | BS_PUSHBUTTON, 0, ID_EXPORT);
@@ -1978,6 +1981,7 @@ static void StartUpdateCheck(BOOL manual) {
     if (manual) SetStatus(L"Recherche d'une mise à jour...");
 }
 
+static void GearRefresh(void);
 static void InstallUpdate(void) {
     if (g.busy != BUSY_NONE) { MessageBoxW(g.hwnd, L"Terminez d'abord l'opération en cours.", L"SyncDuo", MB_ICONINFORMATION); return; }
     wchar_t self[MAX_PATH], neu[MAX_PATH + 8], old[MAX_PATH + 8], url[500], msg[900];
@@ -2030,7 +2034,7 @@ static void InstallUpdate(void) {
         return;
     }
     g_upd.avail = FALSE;
-    SetWindowTextW(g.btnUpdate, L"Rechercher une mise à jour");
+    GearRefresh();
     _snwprintf(msg, 900, L"SyncDuo %s est installé.\n\nRedémarrer maintenant ?", g_upd.ver); msg[899] = 0;
     if (MessageBoxW(g.hwnd, msg, L"Mise à jour terminée", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
         STARTUPINFOW si; PROCESS_INFORMATION pi;
@@ -2047,6 +2051,15 @@ static void PromptInstall(void) {
     if (MessageBoxW(g.hwnd, msg, L"Mise à jour de SyncDuo", MB_YESNO | MB_ICONQUESTION) == IDYES) InstallUpdate();
 }
 
+/* texte du bouton engrenage : version (+ pastille si une mise a jour existe) */
+static void GearRefresh(void) {
+    wchar_t t[100];
+    if (g_upd.avail) _snwprintf(t, 100, L"\u2699  v%s  \u25B2 %s", APP_VERSION, g_upd.ver);
+    else _snwprintf(t, 100, L"\u2699  v%s", APP_VERSION);
+    t[99] = 0;
+    SetWindowTextW(g.btnUpdate, t);
+}
+
 /* resultat du thread de verification */
 static void OnUpdateChecked(BOOL downloaded, BOOL manual) {
     InterlockedExchange(&g_updBusy, 0);
@@ -2059,12 +2072,11 @@ static void OnUpdateChecked(BOOL downloaded, BOOL manual) {
     }
     g_upd.avail = CmpVer(g_upd.ver, APP_VERSION) > 0;
     if (g_upd.avail) {
-        wchar_t t[100]; _snwprintf(t, 100, L"Mise à jour disponible (%s)", g_upd.ver); t[99] = 0;
-        SetWindowTextW(g.btnUpdate, t);
+        GearRefresh();
         SetStatus(L"Une nouvelle version de SyncDuo est disponible : cliquez sur le bouton de mise à jour.");
         if (manual) PromptInstall();
     } else {
-        SetWindowTextW(g.btnUpdate, L"Rechercher une mise à jour");
+        GearRefresh();
         if (manual) {
             wchar_t m[200]; _snwprintf(m, 200, L"SyncDuo est à jour (version %s).", APP_VERSION); m[199] = 0;
             SetStatus(m);
@@ -2073,9 +2085,32 @@ static void OnUpdateChecked(BOOL downloaded, BOOL manual) {
     }
 }
 
+/* bouton engrenage : version + mise a jour directe */
+enum { GM_UPDATE = 4001, GM_AUTO, GM_PAGE, GM_VER };
+
 static void OnUpdateButton(void) {
     if (g.busy != BUSY_NONE) return;
-    if (g_upd.avail) PromptInstall(); else StartUpdateCheck(TRUE);
+    HMENU m = CreatePopupMenu();
+    wchar_t t[160];
+    _snwprintf(t, 160, L"SyncDuo version %s", APP_VERSION); t[159] = 0;
+    AppendMenuW(m, MF_STRING | MF_DISABLED, GM_VER, t);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    if (g_upd.avail) {
+        _snwprintf(t, 160, L"Mettre à jour maintenant vers la version %s", g_upd.ver); t[159] = 0;
+    } else {
+        wcscpy(t, L"Rechercher une mise à jour");
+    }
+    AppendMenuW(m, MF_STRING, GM_UPDATE, t);
+    if (g_upd.avail) SetMenuDefaultItem(m, GM_UPDATE, FALSE);
+    AppendMenuW(m, MF_STRING | (IniInt(L"AutoUpdate", 1) ? MF_CHECKED : 0), GM_AUTO, L"Vérifier au démarrage");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, GM_PAGE, L"Page du projet (GitHub)...");
+    RECT rc; GetWindowRect(g.btnUpdate, &rc);
+    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, rc.left, rc.bottom, 0, g.hwnd, NULL);
+    DestroyMenu(m);
+    if (cmd == GM_UPDATE) { if (g_upd.avail) PromptInstall(); else StartUpdateCheck(TRUE); }
+    else if (cmd == GM_AUTO) IniSetInt(L"AutoUpdate", IniInt(L"AutoUpdate", 1) ? 0 : 1);
+    else if (cmd == GM_PAGE) ShellExecuteW(g.hwnd, L"open", UPD_PAGE, NULL, NULL, SW_SHOWNORMAL);
 }
 
 /* supprime l'ancienne version laissee par une mise a jour precedente */

@@ -1,4 +1,4 @@
-# SyncDuo (v1.2.1)
+# SyncDuo (v1.3.0)
 
 Synchronisation **bidirectionnelle manuelle** de deux dossiers ou lecteurs, avec **renommage de fichiers en lot** et **mise à jour en ligne**.
 Programme Windows natif (Win32 / C) : un seul `.exe`, aucune installation, aucune dépendance.
@@ -19,7 +19,7 @@ Programme Windows natif (Win32 / C) : un seul `.exe`, aucune installation, aucun
 - **Renommage en lot** (`Renommer en lot...`, `F2`, clic droit) : remplace ou supprime un motif dans le nom de plusieurs fichiers d'un coup, aperçu en direct, détection des conflits, jamais d'écrasement. Exemple : retirer `-768` de `monfichier01-768.txt`, `monfichier02-768.txt`, etc.
 - **Annuler le dernier renommage** : chaque fichier retrouve son nom d'avant.
 - **Rapport CSV** des différences.
-- **Mise à jour en ligne** depuis ce dépôt (vérification SHA-256, installation sur demande).
+- **Mise à jour en ligne** depuis ce dépôt (vérification SHA-256, installation sur demande), via le **bouton engrenage ⚙** qui affiche la version : menu *Mettre à jour maintenant*, *Vérifier au démarrage*, page GitHub.
 - **Mémorisation** des deux sources et des options de renommage.
 
 ## Arborescence du dépôt

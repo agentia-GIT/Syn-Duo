@@ -59,8 +59,8 @@ Ouvrir : bouton **Renommer en lot...**, ou sélectionner des lignes puis **F2** 
 **Annuler le dernier renommage** : bouton en bas à gauche de la fenêtre. Restaure le dernier lot (un seul lot est conservé). Les fichiers déjà déplacés, supprimés ou dont l'ancien nom est repris sont ignorés et signalés.
 
 ## 8. Mise à jour en ligne
-- Au démarrage, SyncDuo vérifie discrètement s'il existe une version plus récente (désactivable, voir §9). Si oui, le bouton devient **Mise à jour disponible (x.y.z)** et la barre d'état l'indique.
-- Le bouton **Rechercher une mise à jour** force la vérification.
+- Le bouton **⚙ vX.Y.Z** de la barre d'outils affiche la version installée. Au démarrage, SyncDuo vérifie discrètement s'il existe une version plus récente (désactivable) : si oui, le bouton affiche `▲ x.y.z` et la barre d'état l'indique.
+- Cliquer sur l'engrenage ouvre un menu : **Mettre à jour maintenant** (ou *Rechercher une mise à jour* s'il n'y a rien de nouveau), **Vérifier au démarrage** (case à cocher) et **Page du projet (GitHub)**.
 - L'installation demande toujours confirmation, affiche les notes de version, **vérifie l'empreinte SHA-256**, remplace l'exe puis propose de **redémarrer**. L'ancienne version est conservée sous `SyncDuo.exe.old` jusqu'au lancement suivant.
 - Source : `https://raw.githubusercontent.com/agentia-GIT/Syn-Duo/main/version.json`.
 - Le dossier de `SyncDuo.exe` doit être modifiable (pas `C:\Program Files`).

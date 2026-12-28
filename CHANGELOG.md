@@ -1,5 +1,9 @@
 # Historique des versions
 
+## 1.3.0 — 2026-12-28
+- **Bouton engrenage** (⚙ v1.3.0) dans la barre d'outils, à la place du bouton « Rechercher une mise à jour » : il affiche toujours la **version installée**, et une pastille `▲ x.y.z` quand une nouvelle version existe.
+- Menu de l'engrenage : version, **Mettre à jour maintenant** (ou *Rechercher une mise à jour*), case **Vérifier au démarrage** (réglage mémorisé), lien vers la page GitHub du projet.
+
 ## 1.2.1 — 2026-12-28
 - Correctif : le mode `--selftest` (développeur) n'écrase plus les réglages mémorisés à la fermeture.
 - Première version publiée après la mise en place de la mise à jour en ligne : permet de tester la mise à jour depuis la 1.2.0.

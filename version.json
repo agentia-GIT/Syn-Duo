@@ -1,7 +1,7 @@
 {
-  "version": "1.2.1",
+  "version": "1.3.0",
   "released": "2026-12-28",
   "exe": "release/SyncDuo.exe",
-  "sha256_exe": "61dedecf2285e7fd942c6863d4b3d1b0efdaa8cef8fb97b4d84cd9377efa1126",
-  "notes": "Correctif : le mode auto-test (développeur) n'écrase plus les réglages mémorisés."
+  "sha256_exe": "edab5845185b5bf5b3f4b0ad478897da1d2e69ff437e49f19913387f307f29ef",
+  "notes": "Bouton engrenage : version affichée et mise à jour directe (menu), option de vérification au démarrage."
 }

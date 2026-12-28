@@ -1,6 +1,6 @@
 # Prompt de reprise du projet SyncDuo
 
-À coller au début d'une nouvelle conversation pour reprendre le projet sans rien réexpliquer. Il reflète l'état de la **version 1.2.1** (2026-12-28).
+À coller au début d'une nouvelle conversation pour reprendre le projet sans rien réexpliquer. Il reflète l'état de la **version 1.3.0** (2026-12-28).
 
 ---
 
@@ -9,11 +9,12 @@ Tu reprends le projet **SyncDuo** (Windows, C / Win32). Relis d'abord le dossier
 ## Objet
 Application native Windows (un seul `.exe`, aucune installation) qui **synchronise manuellement deux dossiers ou lecteurs** dans les deux sens, **renomme des fichiers en lot** et **se met à jour en ligne**.
 
-## Fonctions livrées (v1.2.1)
+## Fonctions livrées (v1.3.0)
 - Sources A / B : Parcourir, saisie, glisser-déposer ; arborescences de type Explorateur ; mémorisées entre deux lancements.
 - Analyse par chemin relatif + taille + date de modification (tolérance 2 s) ; états *Absent B, Absent A, Différent – plus récent / plus ancien / même date*.
 - Listes de différences avec cases à cocher, sens par fichier (`A → B`, `B → A`, *Ignorer*), tri naturel, résumé, conflit de sens opposés refusé, export CSV, copie avec progression et annulation, confirmation avant écrasement, chemins longs, DPI par écran, `Ctrl+A`.
 - **Renommage en lot** (bouton, `F2`, clic droit) : remplacer / supprimer un motif dans les noms de fichiers (ex. retirer `-768`), portée A / B / les deux / lignes sélectionnées, sous-dossiers, casse, extension protégée par défaut, aperçu en direct, détection des conflits (existant, doublon, invalide, vide), **jamais d'écrasement**, confirmation, **annulation du dernier lot**.
+- **Bouton engrenage ⚙ vX.Y.Z** (menu : version, mise à jour directe, vérification au démarrage, page GitHub) ; pastille `▲` si une version plus récente existe.
 - **Mise à jour en ligne** : `version.json` sur `main` (version, `exe`, `sha256_exe`, notes) ; téléchargement de `release/SyncDuo.exe` ; refus si le SHA-256 diffère ; remplacement de l'exe (ancien en `.old`) ; redémarrage proposé ; vérification au démarrage désactivable (`AutoUpdate=0` dans `%APPDATA%\SyncDuo\SyncDuo.ini`).
 
 ## Architecture (résumé)

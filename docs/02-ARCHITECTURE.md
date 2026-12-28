@@ -42,7 +42,7 @@ Fenêtre modale créée par code (classe `SyncDuoRenameWnd`, pas de ressource de
 démarrage ──► thread UpdThread : URLDownloadToFile(version.json?t=…) ──► PostMessage(WM_APP_UPDCHK)
                                                                          │
 UI : lecture de %APPDATA%\SyncDuo\version.json ◄─────────────────────────┘
-     version distante > APP_VERSION ?  oui → bouton « Mise à jour disponible (x.y.z) »
+     version distante > APP_VERSION ?  oui → bouton « ⚙ ▲ x.y.z »
 clic : confirmation → téléchargement release/SyncDuo.exe → <exe>.new
        contrôles : > 100 Ko, signature « MZ », SHA-256 == sha256_exe de version.json
        → renomme l'exe courant en .old, <exe>.new → exe  (retour arrière si échec)
