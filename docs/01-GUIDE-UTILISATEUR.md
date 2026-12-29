@@ -1,4 +1,4 @@
-# Guide utilisateur — SyncDuo 1.2
+# Guide utilisateur — SyncDuo 1.4
 
 ## 1. Principe
 SyncDuo compare deux sources (dossiers ou lecteurs) **sans rien modifier**, vous montre les différences, et ne copie que ce que vous avez coché. Chaque fichier a un **sens** : `A → B`, `B → A` ou *Ignorer*.
@@ -57,6 +57,14 @@ Ouvrir : bouton **Renommer en lot...**, ou sélectionner des lignes puis **F2** 
 - En mode *lignes sélectionnées*, seuls les fichiers qui **diffèrent** entre A et B sont dans les listes ; pour renommer des fichiers identiques, utilisez la portée Source A / B.
 
 **Annuler le dernier renommage** : bouton en bas à gauche de la fenêtre. Restaure le dernier lot (un seul lot est conservé). Les fichiers déjà déplacés, supprimés ou dont l'ancien nom est repris sont ignorés et signalés.
+
+## 7 bis. PDF du contenu de la Source A
+Le bouton **imprimante** (à droite de l'engrenage) crée un document PDF A4 du contenu de la **Source A** (pas besoin d'avoir lancé l'analyse).
+1. Choisir la Source A, cliquer sur l'imprimante, indiquer où enregistrer le PDF.
+2. SyncDuo lit la source (la barre d'état affiche le nombre de fichiers ; `Échap` annule), puis ouvre le PDF.
+
+Contenu : titre, chemin, **nombre de dossiers / de fichiers / taille totale** et date, puis chaque **dossier et sous-dossier** (ordre naturel, parent avant ses sous-dossiers) avec ses **fichiers triés par nom** et leur **taille**. Un bandeau par dossier rappelle le chemin complet, le nombre de fichiers et leur poids total. Pied de page : `Page n / N`.
+Remarques : les noms en caractères non latins s'affichent avec des `?` ; un nom trop long est coupé par « ... ». Pour garder le PDF, enregistrez-le hors de la source (sinon il apparaîtra dans la liste à la prochaine impression).
 
 ## 8. Mise à jour en ligne
 - Le bouton **⚙ vX.Y.Z** de la barre d'outils affiche la version installée. Au démarrage, SyncDuo vérifie discrètement s'il existe une version plus récente (désactivable) : si oui, le bouton affiche `▲ x.y.z` et la barre d'état l'indique.
