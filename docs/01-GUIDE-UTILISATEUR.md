@@ -1,4 +1,4 @@
-# Guide utilisateur — SyncDuo 1.4
+# Guide utilisateur — SyncDuo 1.5
 
 ## 1. Principe
 SyncDuo compare deux sources (dossiers ou lecteurs) **sans rien modifier**, vous montre les différences, et ne copie que ce que vous avez coché. Chaque fichier a un **sens** : `A → B`, `B → A` ou *Ignorer*.
@@ -64,6 +64,11 @@ Le bouton **imprimante** (à droite de l'engrenage) crée un document PDF A4 du 
 2. SyncDuo lit la source (la barre d'état affiche le nombre de fichiers ; `Échap` annule), puis ouvre le PDF.
 
 Contenu : titre, chemin, **nombre de dossiers / de fichiers / taille totale** et date, puis chaque **dossier et sous-dossier** (ordre naturel, parent avant ses sous-dossiers) avec ses **fichiers triés par nom** et leur **taille**. Un bandeau par dossier rappelle le chemin complet, le nombre de fichiers et leur poids total. Pied de page : `Page n / N`.
+**Naviguer et rechercher dans le PDF**
+- **Signets** : le panneau de signets du lecteur s'ouvre à gauche ; un signet par dossier, rangés en arborescence avec le nombre de fichiers. Clic = saut au dossier.
+- **Index cliquable** : dès 4 dossiers, la page 1 contient l'index de tous les dossiers avec leur page ; cliquer une ligne mène au dossier.
+- **Recherche** : `Ctrl+F` dans le lecteur retrouve un nom de fichier ou de dossier (le texte est réel, pas une image).
+
 Remarques : les noms en caractères non latins s'affichent avec des `?` ; un nom trop long est coupé par « ... ». Pour garder le PDF, enregistrez-le hors de la source (sinon il apparaîtra dans la liste à la prochaine impression).
 
 ## 8. Mise à jour en ligne

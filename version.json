@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "released": "2026-12-29",
   "exe": "release/SyncDuo.exe",
-  "sha256_exe": "0a93abcb1c65a726f35f38a09e9b7e0081deed3e2395bf2b0ba2998370351a86",
-  "notes": "Bouton imprimante : PDF du contenu de la Source A (dossiers, sous-dossiers, fichiers, tailles)."
+  "sha256_exe": "af5603888cbf8f1e8eda02acd6365c348508eb7a54d72ea3c61cd06a7dc46138",
+  "notes": "PDF navigable : signets par dossier et index cliquable"
 }
