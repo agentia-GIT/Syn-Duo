@@ -1,7 +1,7 @@
 {
-  "version": "1.5.2",
+  "version": "1.5.3",
   "released": "2026-12-29",
   "exe": "release/SyncDuo.exe",
-  "sha256_exe": "b3347bfc5563b6c3fa78fc0ca4c8997d180d222e92634a5ebd0baf3810a0766b",
-  "notes": "PDF : signets depliables jusqu'aux fichiers"
+  "sha256_exe": "13f971a467463f6aad86359d065bd5cb02ce38e039bfe5c211fde9ddbd814e6b",
+  "notes": "PDF : nom du dossier racine uniquement, sans chemin complet"
 }

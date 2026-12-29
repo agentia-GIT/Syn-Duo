@@ -63,7 +63,7 @@ Le bouton **imprimante** (à droite de l'engrenage) crée un document PDF A4 du 
 1. Choisir la Source A, cliquer sur l'imprimante, indiquer où enregistrer le PDF.
 2. SyncDuo lit la source (la barre d'état affiche le nombre de fichiers ; `Échap` annule), puis ouvre le PDF.
 
-Contenu : titre, chemin, **nombre de dossiers / de fichiers / taille totale** et date, puis chaque **dossier et sous-dossier** (ordre naturel, parent avant ses sous-dossiers) avec ses **fichiers triés par nom** et leur **taille**. Un bandeau par dossier rappelle le chemin complet, le nombre de fichiers et leur poids total. Pied de page : `Page n / N`.
+Contenu : titre, **nom du dossier racine** (pas le chemin complet), **nombre de dossiers / de fichiers / taille totale** et date, puis chaque **dossier et sous-dossier** (ordre naturel, parent avant ses sous-dossiers) avec ses **fichiers triés par nom** et leur **taille**. Un bandeau par dossier rappelle le chemin complet, le nombre de fichiers et leur poids total. Pied de page : `Page n / N`.
 **Naviguer et rechercher dans le PDF**
 - **Signets** : le panneau de signets du lecteur s'ouvre à gauche ; un signet par dossier, rangés en arborescence avec le nombre de fichiers. Chaque dossier se **déplie** (flèche) pour montrer ses sous-dossiers puis **ses fichiers avec leur taille** ; un clic saute à la ligne correspondante.
 - **Index cliquable** : dès 4 dossiers, la page 1 contient l'index de tous les dossiers avec leur page ; cliquer une ligne mène au dossier.
