@@ -1,9 +1,10 @@
 # Téléchargements (ZIP)
 
-- Dernière version : [SyncDuo-win64.zip](SyncDuo-win64.zip) (v1.5.1)
+- Dernière version : [SyncDuo-win64.zip](SyncDuo-win64.zip) (v1.5.2)
 
 ## Historique
 
+- v1.5.2 : [SyncDuo_v1.5.2_win64.zip](historique/SyncDuo_v1.5.2_win64.zip)
 - v1.5.1 : [SyncDuo_v1.5.1_win64.zip](historique/SyncDuo_v1.5.1_win64.zip)
 - v1.5.0 : [SyncDuo_v1.5.0_win64.zip](historique/SyncDuo_v1.5.0_win64.zip)
 - v1.4.0 : [SyncDuo_v1.4.0_win64.zip](historique/SyncDuo_v1.4.0_win64.zip)
