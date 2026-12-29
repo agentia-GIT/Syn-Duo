@@ -69,6 +69,8 @@ Contenu : titre, chemin, **nombre de dossiers / de fichiers / taille totale** et
 - **Index cliquable** : dès 4 dossiers, la page 1 contient l'index de tous les dossiers avec leur page ; cliquer une ligne mène au dossier.
 - **Recherche** : `Ctrl+F` dans le lecteur retrouve un nom de fichier ou de dossier (le texte est réel, pas une image).
 
+Tous les dossiers de l'Explorateur y figurent, **y compris les dossiers vides, ceux qui ne contiennent que des sous-dossiers, et les disques ou dossiers montés par jonction / lien symbolique** (suivis pour le PDF uniquement ; l'analyse A/B les ignore toujours).
+
 Remarques : les noms en caractères non latins s'affichent avec des `?` ; un nom trop long est coupé par « ... ». Pour garder le PDF, enregistrez-le hors de la source (sinon il apparaîtra dans la liste à la prochaine impression).
 
 ## 8. Mise à jour en ligne

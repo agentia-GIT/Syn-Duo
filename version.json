@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "released": "2026-12-29",
   "exe": "release/SyncDuo.exe",
-  "sha256_exe": "af5603888cbf8f1e8eda02acd6365c348508eb7a54d72ea3c61cd06a7dc46138",
-  "notes": "PDF navigable : signets par dossier et index cliquable"
+  "sha256_exe": "ab7cbf9c1b349257e0ddc8c2da25560a62cc7c9f805b018d1be7be7c7f0c28c8",
+  "notes": "Correctif PDF : dossiers montes/jonctions et dossiers vides inclus"
 }
